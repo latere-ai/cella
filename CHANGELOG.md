@@ -6,6 +6,11 @@ refused before it is pushed.
 
 ## Unreleased
 
+### Changed
+
+- Built with Go 1.27.5 and `golang.org/x/net` v0.64.0, which fix GO-2026-7037,
+  GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, and GO-2026-7052.
+
 ## v0.26.0 - 2026-11-16
 
 ### Changed
