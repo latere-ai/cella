@@ -186,11 +186,8 @@ func boundary(obj *v1.Sandbox, parent *v1.Sandbox, now time.Time) error {
 		// A child narrowing from open to an allow list may name any host
 		// but one its parent refuses: the parent's deny list is a boundary
 		// and narrowing the mode does not lift it.
-		for _, pattern := range child.AllowedHosts {
-			if v1.HostCovers(over.DeniedHosts, pattern) {
-				add(pathAllowedHosts)
-				break
-			}
+		if reachesDenied(child.AllowedHosts, over.DeniedHosts) {
+			add(pathAllowedHosts)
 		}
 	}
 	// A deny list is the inverse of an allow list: the child keeps every

@@ -151,6 +151,11 @@ func narrowing(existing, obj *v1.Sandbox) error {
 			}
 		}
 	}
+	// An allow list in place of an open mode is narrower but for the hosts
+	// the deny list refused, which stay refused.
+	if was.Mode == v1.EgressOpen && now.Mode == v1.EgressAllowlist && reachesDenied(now.AllowedHosts, was.DeniedHosts) {
+		paths = append(paths, pathAllowedHosts)
+	}
 	// A deny list widens when a destination the old one refused is no longer
 	// refused, which is removing an entry or replacing one with a narrower
 	// pattern.

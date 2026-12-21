@@ -130,6 +130,8 @@ func TestNarrowEgressFollowsTheTable(t *testing.T) {
 		{"allowlist host, allowlist asked outside it", Egress{Mode: EgressAllowlist, AllowedHosts: []string{"example.com"}}, list, Egress{Mode: EgressNone}},
 		{"allowlist host, open asked", Egress{Mode: EgressOpen}, list, Egress{Mode: EgressAllowlist, AllowedHosts: []string{"github.com", "*.npmjs.org"}}},
 		{"allowlist host, open asked denying it all", Egress{Mode: EgressOpen, DeniedHosts: []string{"github.com", "*.npmjs.org"}}, list, Egress{Mode: EgressNone}},
+		{"allowlist host, open asked denying a host under its wildcard", Egress{Mode: EgressOpen, DeniedHosts: []string{"Registry.npmjs.org"}}, list,
+			Egress{Mode: EgressAllowlist, AllowedHosts: []string{"github.com"}}},
 	} {
 		got := NarrowEgress(c.asked, c.host)
 		if got.Mode != c.want.Mode || !slices.Equal(got.AllowedHosts, c.want.AllowedHosts) {

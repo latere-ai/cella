@@ -199,11 +199,14 @@ func TestBoundaryReadsEachListUnderItsOwnMode(t *testing.T) {
 	obj.Spec.Network.Egress = v1.Egress{Mode: v1.EgressNone}
 	resolve(t, obj, spawnOptions(parent))
 
-	// A host the parent refuses is refused however the child narrows.
-	obj.Spec.Network.Egress = v1.Egress{Mode: v1.EgressAllowlist, AllowedHosts: []string{"bad.example.com"}}
-	got := refusal(t, obj, spawnOptions(parent))
-	if got.Code != "boundary_exceeded" || !slices.Contains(got.Paths, pathAllowedHosts) {
-		t.Fatalf("got %s at %v, want boundary_exceeded at %s", got.Code, got.Paths, pathAllowedHosts)
+	// A host the parent refuses is refused however the child narrows, and
+	// so is a pattern that reaches one.
+	for _, host := range []string{"bad.example.com", "*.example.com"} {
+		obj.Spec.Network.Egress = v1.Egress{Mode: v1.EgressAllowlist, AllowedHosts: []string{host}}
+		got := refusal(t, obj, spawnOptions(parent))
+		if got.Code != "boundary_exceeded" || !slices.Contains(got.Paths, pathAllowedHosts) {
+			t.Fatalf("%s: got %s at %v, want boundary_exceeded at %s", host, got.Code, got.Paths, pathAllowedHosts)
+		}
 	}
 }
 

@@ -136,6 +136,16 @@ func hostsOverlap(a, b string) bool {
 	return v1.HostPatternCovers(a, b) || v1.HostPatternCovers(b, a)
 }
 
+// reachesDenied reports whether an allow list reaches a host a deny list
+// refuses, whether it names the host, a pattern under a denied one, or a
+// wildcard over one. An allow list cannot carry an exception, so any overlap
+// is reach.
+func reachesDenied(allowed, denied []string) bool {
+	return slices.ContainsFunc(allowed, func(pattern string) bool {
+		return slices.ContainsFunc(denied, func(refused string) bool { return hostsOverlap(refused, pattern) })
+	})
+}
+
 // narrowingSecrets is the mounts half of the narrowing rule. A workload may
 // drop a secret its sandbox holds and may never add one, because a secret it
 // did not have is reach its owner did not grant it.

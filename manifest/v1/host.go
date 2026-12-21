@@ -163,11 +163,7 @@ func narrowToList(asked Egress, host HostNetwork) Egress {
 			}
 		}
 	case EgressOpen:
-		for _, h := range host.Hosts {
-			if !HostCovers(asked.DeniedHosts, h) {
-				kept = append(kept, h)
-			}
-		}
+		kept = unblocked(host.Hosts, asked.DeniedHosts)
 	}
 	if len(kept) == 0 {
 		return Egress{Mode: EgressNone}
@@ -196,7 +192,7 @@ func narrowToOpen(asked Egress, host HostNetwork) Egress {
 }
 
 // unblocked is the patterns of an allow list that share no host with a
-// blocked entry: one a blocked entry covers, and one that covers a blocked
+// blocked or denied entry: one a blocked entry covers, and one that covers a blocked
 // entry, such as *.example.com over a blocked a.example.com, are dropped
 // whole, since an allow list cannot carry an exception.
 func unblocked(patterns, blocked []string) []string {
