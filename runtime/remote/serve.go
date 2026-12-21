@@ -52,6 +52,8 @@ type Server struct {
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	wg      sync.WaitGroup
+	// reporting is held from the read of a report until it is queued.
+	reporting sync.Mutex
 }
 
 // NewServer wraps one connection with the worker's side of the protocol.
@@ -119,8 +121,11 @@ func (s *Server) beat(ctx context.Context) {
 
 // report sends what the driver observes. A relist is the whole environment
 // and replaces what the control plane held, which is how a sandbox the driver
-// no longer has stops being reported.
+// no longer has stops being reported. One report is read and sent before the
+// next is read, so the last one the control plane holds is the latest.
 func (s *Server) report(ctx context.Context, relist bool) {
+	s.reporting.Lock()
+	defer s.reporting.Unlock()
 	states, err := s.options.Driver.List(ctx, runtime.Filter{})
 	if err != nil {
 		s.options.Log.WarnContext(ctx, "the worker could not list what its driver holds", "err", err)

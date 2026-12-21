@@ -51,6 +51,8 @@ refused before it is pushed.
 - **An environment can do what its live workers can do.** A worker that left,
   such as one of an older release, no longer holds back what the environment
   offers, and no longer takes a place under `spec.workers.max`.
+- **A sandbox stopped on a worker stays stopped in what `cella` lists** when
+  another operation on the same worker ends more slowly.
 
 ## v0.26.1 - 2026-12-12
 

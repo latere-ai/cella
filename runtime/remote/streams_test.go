@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -327,6 +328,60 @@ func (s *terminal) await(t *testing.T, text string) {
 		defer s.mu.Unlock()
 		return strings.Contains(s.out.String(), text)
 	})
+}
+
+// slowList is a driver one of whose Lists is read and then held back.
+type slowList struct {
+	driver.Driver
+	hold       atomic.Bool
+	held, gate chan struct{}
+}
+
+func (d *slowList) List(ctx context.Context, f driver.Filter) ([]driver.State, error) {
+	states, err := d.Driver.List(ctx, f)
+	if d.hold.CompareAndSwap(true, false) {
+		close(d.held)
+		<-d.gate
+	}
+	return states, err
+}
+
+// TestTheLastReportIsTheLatest: two operations end side by side and each
+// reports what the driver holds. The one whose list was slow does not bring
+// back what the other changed.
+func TestTheLastReportIsTheLatest(t *testing.T) {
+	host, err := native.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	slow := &slowList{Driver: host, held: make(chan struct{}), gate: make(chan struct{})}
+	s := openSeamOver(t, slow, remote.HubOptions{Offline: time.Minute}, remote.ServerOptions{ReportInterval: time.Hour}, seamWrap{})
+	ctx := t.Context()
+	for _, id := range []string{"sbx_a", "sbx_b"} {
+		if _, err := s.driver.Create(ctx, driver.CreateSpec{ID: id, Command: []string{"sleep", "60"}}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = host.Delete(context.Background(), id) })
+	}
+	slow.hold.Store(true)
+	touched, stopped := make(chan error, 1), make(chan error, 1)
+	go func() { touched <- s.driver.Touch(ctx, "sbx_a") }()
+	<-slow.held
+	go func() { stopped <- s.driver.Stop(ctx, "sbx_b") }()
+	waitFor(t, "the driver stopping the sandbox", func() bool {
+		state, err := host.Inspect(ctx, "sbx_b")
+		return err == nil && state.Phase == driver.Stopped
+	})
+	// The stop's own report is sent by now where nothing orders the two.
+	time.Sleep(100 * time.Millisecond)
+	close(slow.gate)
+	if err := errors.Join(<-touched, <-stopped); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := s.driver.Inspect(ctx, "sbx_b"); err != nil || state.Phase != driver.Stopped {
+		t.Errorf("a stopped sandbox reads %s, %v after a slower report", state.Phase, err)
+	}
 }
 
 // TestACancelReleasesTheBodyReader holds that a caller who went away releases
