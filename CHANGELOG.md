@@ -40,6 +40,8 @@ refused before it is pushed.
   sandbox taken from a warm pool.
 - **A computer's worker stops and reconnects though a command still has
   output nobody read.** Closing such a command waited for its reader.
+- **`logs --tail` on the local runtime shows the last lines** after a line
+  longer than 1 MiB.
 
 ## v0.26.1 - 2026-12-12
 

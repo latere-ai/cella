@@ -4,7 +4,6 @@
 package local
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -457,19 +456,20 @@ func (f *followed) Close() error {
 	return nil
 }
 
-// lastLines is the last n lines of a log, or all of it for n zero.
+// lastLines is the last n lines of a log, or all of it for n zero. A last
+// line that is not ended yet is a line, and is ended here.
 func lastLines(body []byte, n int) []byte {
-	if n == 0 {
+	if n == 0 || len(body) == 0 {
 		return body
 	}
-	var lines [][]byte
-	scanner := bufio.NewScanner(bytes.NewReader(body))
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	for scanner.Scan() {
-		lines = append(lines, append(slices.Clone(scanner.Bytes()), '\n'))
+	if body[len(body)-1] != '\n' {
+		body = append(slices.Clip(body), '\n')
 	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+	start := len(body) - 1
+	for range n {
+		if start = bytes.LastIndexByte(body[:start], '\n'); start < 0 {
+			return body
+		}
 	}
-	return bytes.Join(lines, nil)
+	return body[start+1:]
 }

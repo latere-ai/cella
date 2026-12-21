@@ -235,8 +235,28 @@ func TestLogsReadTheMainStage(t *testing.T) {
 	if _, err = io.ReadAll(followed); err != nil {
 		t.Errorf("a closed follow does not end: %v", err)
 	}
-	if got := lastLines([]byte("a\nb\nc\n"), 5); string(got) != "a\nb\nc\n" {
-		t.Errorf("more lines than the log holds read %q", got)
+}
+
+// TestLastLines: the last lines of a log are its last lines however long any
+// line of it is, and a line that is not ended yet is one of them.
+func TestLastLines(t *testing.T) {
+	long := strings.Repeat("x", 2<<20) + "\n"
+	for _, c := range []struct {
+		name, body, want string
+		lines            int
+	}{
+		{"an empty log", "", "", 3},
+		{"every line", "a\nb\n", "a\nb\n", 0},
+		{"more lines than the log holds", "a\nb\nc\n", "a\nb\nc\n", 5},
+		{"as many lines as the log holds", "a\nb\n", "a\nb\n", 2},
+		{"a line not ended yet", "a\nb\nc", "b\nc\n", 2},
+		{"blank lines", "a\n\n\n", "\n\n", 2},
+		{"a line after a long one", "first\n" + long + "last\n", "last\n", 1},
+		{"a long line", "first\n" + long + "last\n", long + "last\n", 2},
+	} {
+		if got := string(lastLines([]byte(c.body), c.lines)); got != c.want {
+			t.Errorf("%s: %d bytes %.20q, want %d bytes %.20q", c.name, len(got), got, len(c.want), c.want)
+		}
 	}
 }
 
