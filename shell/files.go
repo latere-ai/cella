@@ -119,7 +119,8 @@ func (f *files) isDir(ctx context.Context, p string) (bool, error) {
 }
 
 // readDir lists p: the file system's entries, the directories mkdir made
-// in it, and the mounts directly in it.
+// in it, and the mounts directly in it. The list is the caller's own, which
+// it sorts while another stage of a pipe reads the same directory.
 func (f *files) readDir(ctx context.Context, p string) ([]fs.FileInfo, error) {
 	if !f.serves(p) {
 		return nil, notServed("open", p)
@@ -131,7 +132,7 @@ func (f *files) readDir(ctx context.Context, p string) ([]fs.FileInfo, error) {
 		if err := f.budget.listing(len(kept)); err != nil {
 			return nil, err
 		}
-		return kept, nil
+		return slices.Clone(kept), nil
 	}
 	info, err := f.stat(ctx, p)
 	if err != nil {
@@ -163,7 +164,7 @@ func (f *files) readDir(ctx context.Context, p string) ([]fs.FileInfo, error) {
 		}
 	}
 	f.mu.Lock()
-	f.listing[p] = entries
+	f.listing[p] = slices.Clone(entries)
 	f.mu.Unlock()
 	if err := f.budget.listing(len(entries)); err != nil {
 		return nil, err

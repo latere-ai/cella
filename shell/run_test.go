@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -303,6 +304,38 @@ func TestARefusedWriteEndsTheLine(t *testing.T) {
 		}
 		if _, kept := m.files["/memory/user/notes/today.md"]; !kept {
 			t.Errorf("%q went on past the refused write", line)
+		}
+	}
+}
+
+// TestEveryListingIsItsReadersOwn: the stages of a pipe run side by side and
+// each sorts the directory it reads, which leaves another's as it was.
+func TestEveryListingIsItsReadersOwn(t *testing.T) {
+	m := newMemFS(false)
+	names := strings.Fields("zeta Beta alpha gamma _x delta 9a eps eta theta iota kappa")
+	for _, name := range names {
+		m.put("/memory/user/"+name, "todo\n", day)
+	}
+	lim := Limits{}.withDefaults()
+	f := newFiles(m, folders, day, &budget{lim: lim, cancel: func() {}, out: &output{max: DefaultMaxOutput}})
+	first, err := f.readDir(t.Context(), "/memory/user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := slices.Clone(first)
+	for range 2 {
+		slices.Reverse(first)
+		if first, err = f.readDir(t.Context(), "/memory/user"); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(first, want) {
+			t.Fatal("a reader that sorted its listing changed the next one's")
+		}
+	}
+	for range 20 {
+		res := run(t, m, Request{Command: "find /memory/user | grep -r todo /memory/user | wc -l"})
+		if got := strings.TrimSpace(string(res.Output)); got != strconv.Itoa(len(names)) {
+			t.Fatalf("grep behind a pipe found %s files, want %d", got, len(names))
 		}
 	}
 }
