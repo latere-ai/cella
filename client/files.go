@@ -159,7 +159,7 @@ func (c *Client) write(ctx context.Context, method, path string, query url.Value
 	return err
 }
 
-// StreamError reports a transfer that failed after the first byte, which is
+// StreamError reports a transfer or a log that failed after the first byte, which is
 // the one failure the API can no longer answer with a status: design 008
 // says the trailer carries the code instead.
 type StreamError struct {

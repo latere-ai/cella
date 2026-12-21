@@ -187,7 +187,7 @@ A failure after the feed opened, such as your token expiring, arrives from
 | `*client.Error` | The server refused. `Code` is what your program checks, `Message` is a sentence for a person, `RequestID` identifies the call in the server's records, and `Details` holds everything else the refusal carried. `Status` is the HTTP status, or 500 for a failure inside a stream or a session. |
 | `*client.Unreachable` | No answer arrived: the dial, the TLS handshake or the wait for the first byte failed. |
 | `*client.NoBearer` | The token file could not be read or was empty. |
-| `*client.StreamError` | A transfer failed after its first byte; `Code` is the server's reason where it gave one. |
+| `*client.StreamError` | A transfer or a log failed after its first byte; `Code` is the server's reason where it gave one. |
 
 `client.CodeOf(err)` returns the code of a refusal and the empty string for
 anything else:
