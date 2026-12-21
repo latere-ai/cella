@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"testing"
 
@@ -156,6 +157,63 @@ func TestASnapshotKeepsTheTablesItHolds(t *testing.T) {
 		}
 	}
 	<-done
+}
+
+// TestAnOpenConnectionFollowsTheMap: a secret that is replaced or deleted
+// while a sandbox keeps a connection open is not sent on it again.
+func TestAnOpenConnectionFollowsTheMap(t *testing.T) {
+	upstream, trust := upstreamEcho(t)
+	h := newHarness(t, hostPort(t, upstream.URL), trust)
+	ca, caPEM, _, err := pkgegress.GenerateCA(CACommonName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.gate.gateway.CA = ca
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(caPEM)
+	client := proxyClient(t, h.proxy.Listener.Addr().String(), "c", pool)
+
+	entry := bearerEntry(egress.MintPlaceholder(), "api.example.com")
+	entry.Ports = []int{443}
+	replaced := entry
+	replaced.Value = "ghp_next"
+	for i, step := range []struct {
+		entries []egress.Entry
+		want    string
+	}{
+		{[]egress.Entry{entry}, "Bearer " + entry.Value},
+		{[]egress.Entry{replaced}, "Bearer ghp_next"},
+		{nil, "Bearer " + entry.Placeholder},
+	} {
+		h.store.Apply(egress.Map{
+			Principal: "sandbox:sbx_a", Version: int64(i + 1), Credential: "c",
+			Mode: v1.EgressAllowlist, Allow: []string{"api.example.com"}, Entries: step.entries,
+		})
+		reused := false
+		ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
+			GotConn: func(c httptrace.GotConnInfo) { reused = c.Reused },
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.com/", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+entry.Placeholder)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := decodeSeen(t, string(body)).Authorization; got != step.want {
+			t.Errorf("request %d arrived with %q, want %q", i+1, got, step.want)
+		}
+		if reused != (i > 0) {
+			t.Fatalf("request %d reused the connection: %v", i+1, reused)
+		}
+	}
 }
 
 // TestAPrincipalLeavesWithEveryTable: a purge and a snapshot take each table

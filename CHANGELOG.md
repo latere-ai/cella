@@ -104,6 +104,14 @@ refused before it is pushed.
 - **`cella` never repeats a flag's value it read as a command.** With
   `--token <token>` or `--url <address>` before the command, it says that a
   flag with a value follows the command.
+- **A secret that is deleted or replaced is not sent again on a connection
+  a sandbox keeps open.** The gateway reads the sandbox's secrets for every
+  request, and not once for the connection.
+- **The gateway answers 431 to a request with more than 1 MiB of headers on
+  HTTP/1.1, and passes on that a response broke off on HTTP/2.** HTTP/2
+  already had the bound, and HTTP/1.1 already broke off.
+- **A program in the local runtime gets a plain HTTP answer as it arrives.**
+  An answer the destination breaks off ends as broken off.
 
 ## v0.26.1 - 2026-12-12
 
