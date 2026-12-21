@@ -53,6 +53,8 @@ refused before it is pushed.
   offers, and no longer takes a place under `spec.workers.max`.
 - **A sandbox stopped on a worker stays stopped in what `cella` lists** when
   another operation on the same worker ends more slowly.
+- **An archive a worker refuses answers with the reason** instead of a closed
+  pipe.
 
 ## v0.26.1 - 2026-12-12
 

@@ -330,6 +330,32 @@ func (s *terminal) await(t *testing.T, text string) {
 	})
 }
 
+// TestARefusedArchiveSaysWhy: an archive the worker refused before it read
+// all of it answers with the driver's refusal, as it does on the driver
+// itself.
+func TestARefusedArchiveSaysWhy(t *testing.T) {
+	s, id := nativeSandbox(t, "sbx_archive", remote.HubOptions{}, remote.ServerOptions{}, seamWrap{})
+	var archive bytes.Buffer
+	w := tar.NewWriter(&archive)
+	for _, h := range []*tar.Header{
+		{Name: "../outside", Typeflag: tar.TypeReg, Size: 1, Mode: 0o600},
+		{Name: "big", Typeflag: tar.TypeReg, Size: 8 * remote.DefaultWindow, Mode: 0o600},
+	} {
+		if err := w.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.Copy(w, &countingReader{remaining: int(h.Size)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.driver.ImportTar(t.Context(), id, "/workspace", &archive); !errors.Is(err, driver.ErrInvalid) {
+		t.Errorf("a refused archive answered %v, want the driver's refusal", err)
+	}
+}
+
 // slowList is a driver one of whose Lists is read and then held back.
 type slowList struct {
 	driver.Driver

@@ -365,7 +365,11 @@ func (d *Driver) ImportTar(ctx context.Context, id, dest string, src io.Reader) 
 		// is what says the archive is whole, and an archive that ended early
 		// is not. The deferred close cancels the operation instead, so the
 		// worker's driver reads a body that failed rather than one that
-		// finished.
+		// finished. A worker that answered before it read it all says why
+		// in its answer.
+		if errors.Is(err, io.ErrClosedPipe) {
+			_, err = stream.Result(ctx)
+		}
 		return err
 	}
 	if err = down.Close(); err != nil {
