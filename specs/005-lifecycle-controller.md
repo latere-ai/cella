@@ -61,6 +61,7 @@ stateDiagram-v2
   Stopped --> Starting: Start (API)
   Stopped --> Queued: requeue after preemption, Scheduled Preempted (scheduler)
   Queued --> Starting: a preempted sandbox placed again, Start (scheduler)
+  Queued --> Stopped: a preempted sandbox placed again whose workload ended before it was read (scheduler)
   Running --> Deleting: Delete (API), expired (reaper), parent deleted (cascade)
   Stopped --> Deleting: Delete (API), autoDelete or expired (reaper), parent deleted (cascade)
   Pending --> Deleting: Delete (API), parent deleted (cascade)
@@ -77,6 +78,8 @@ stateDiagram-v2
   Lost --> Recovering: desired state durable, environment Ready (reaper)
   Lost --> Deleting: not durable, grace passed, environment Ready (reaper)
   Recovering --> Starting: recreated (controller)
+  Recovering --> Pending: recreated, not started yet (controller)
+  Recovering --> Stopped: recreated, and its workload ended before it was read (controller)
   Recovering --> Failed: attempts exhausted or volume missing, reason RecoveryExhausted or VolumeMissing (controller)
   Deleting --> [*]: (watch)
 ```

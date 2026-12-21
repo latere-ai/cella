@@ -601,3 +601,27 @@ func TestAStoppedLoopLeavesTheCreateToTheNext(t *testing.T) {
 		t.Fatalf("the identity the stopped pass minted, %s, is still live: revoked %v", first, revoked)
 	}
 }
+
+// TestARecoveredJobThatEndsAtOnceIsStopped: a sandbox made again whose
+// workload ends before it is read is recorded Stopped, with the token the
+// workload was given.
+func TestARecoveredJobThatEndsAtOnceIsStopped(t *testing.T) {
+	clock := newClock()
+	st, tokens := newDurable(true), &fakeTokens{clock: clock}
+	d := &oneShot{fakeDriver: newDriver(clock)}
+	c := withDriver(t, st, d, clock, Options{Tokens: tokens})
+	id := created(t, c, "job").Status.ID
+	before := *st.objects[id].Status.TokenState
+	vanish(d.fakeDriver, id)
+	d.recreated = true
+	if _, err := c.Reap(t.Context()); err != nil {
+		t.Error(err)
+	}
+	after := st.objects[id].Status
+	if after.Phase != driver.Stopped {
+		t.Errorf("the record says %s, want Stopped", after.Phase)
+	}
+	if *after.TokenState == before {
+		t.Error("the record still names the token of the sandbox that was lost")
+	}
+}

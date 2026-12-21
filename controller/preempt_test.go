@@ -502,3 +502,66 @@ func TestARequeuedSandboxHoldsItsDiskOnce(t *testing.T) {
 		t.Fatalf("a victim whose disk is all the environment has is %s once the head is gone", phase)
 	}
 }
+
+// oneShot is a fake driver whose workload has ended by the time a start, or a
+// create while recreated is set, is read back.
+type oneShot struct {
+	*fakeDriver
+	recreated bool
+}
+
+func (o *oneShot) end(id string) {
+	o.set(func(d *fakeDriver) {
+		s := d.states[id]
+		s.Phase, s.StoppedAt = driver.Stopped, d.clock.Now()
+		d.states[id] = s
+	})
+}
+
+func (o *oneShot) Start(ctx context.Context, id string) error {
+	err := o.fakeDriver.Start(ctx, id)
+	if err == nil {
+		o.end(id)
+	}
+	return err
+}
+
+func (o *oneShot) Create(ctx context.Context, s driver.CreateSpec) (driver.Ref, error) {
+	ref, err := o.fakeDriver.Create(ctx, s)
+	if err == nil && o.recreated {
+		o.end(s.ID)
+	}
+	return ref, err
+}
+
+// TestAResumedJobThatEndsAtOnceIsStopped: a preempted sandbox whose workload
+// ends before the read after its start is recorded Stopped, and no later pass
+// runs it again.
+func TestAResumedJobThatEndsAtOnceIsStopped(t *testing.T) {
+	clock := newClock()
+	st, d := newDurable(true), newDriver(clock)
+	c := withDriver(t, st, &oneShot{fakeDriver: d}, clock, Options{
+		SchedulingMode: v1.SchedulingQueued, CapacityQuantities: v1.Capacity{CPU: "2"},
+	})
+	low := mustCreate(t, c, preemptible("job", "2", 1), "alice")
+	obj, owner := asking("head", "bob", "2", 5)
+	head := mustCreate(t, c, obj, owner)
+	schedule(t, c)
+	if got := read(t, c, low.Status.ID).Status.Phase; got != PhaseQueued {
+		t.Fatalf("the job is %s, want it preempted and queued", got)
+	}
+	if _, err := c.Act(t.Context(), head.Status.ID, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if err := c.Schedule(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+	if n := len(d.started()); n != 1 {
+		t.Errorf("the job was started %d times, want once", n)
+	}
+	if got := read(t, c, low.Status.ID).Status.Phase; got != driver.Stopped {
+		t.Errorf("the record says %s, want Stopped", got)
+	}
+}

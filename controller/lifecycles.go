@@ -32,7 +32,9 @@ import (
 // it kept), when its start deadline passes (Failed), when its driver lost
 // the object (Lost) or when it is deleted. Lost is written by the reaper for
 // a sandbox its driver no longer holds, Recovering by recovery from Lost,
-// and Failed by recovery that gave up. Deleting is written by every delete
+// and Failed by recovery that gave up. Recovering is left to whatever the
+// driver reads for the object it made again, and like Queued that is Stopped
+// for a workload that ended before the read. Deleting is written by every delete
 // and is terminal: the row is removed once the driver has let go.
 //
 // Pending and Queued are the phases a row starts in. A direct environment
@@ -40,14 +42,14 @@ import (
 // NoCapacity.
 var SandboxLifecycle = statemachine.Must(statemachine.New("Sandbox", []v1.SandboxPhase{v1.SandboxPending, v1.SandboxQueued}, map[v1.SandboxPhase][]v1.SandboxPhase{
 	v1.SandboxPending:    {v1.SandboxStarting, v1.SandboxRunning, v1.SandboxStopped, v1.SandboxFailed, v1.SandboxDeleting},
-	v1.SandboxQueued:     {v1.SandboxPending, v1.SandboxStarting, v1.SandboxRunning, v1.SandboxFailed, v1.SandboxLost, v1.SandboxDeleting},
+	v1.SandboxQueued:     {v1.SandboxPending, v1.SandboxStarting, v1.SandboxRunning, v1.SandboxStopped, v1.SandboxFailed, v1.SandboxLost, v1.SandboxDeleting},
 	v1.SandboxStarting:   {v1.SandboxRunning, v1.SandboxStopping, v1.SandboxStopped, v1.SandboxFailed, v1.SandboxLost, v1.SandboxDeleting},
 	v1.SandboxRunning:    {v1.SandboxStarting, v1.SandboxStopping, v1.SandboxStopped, v1.SandboxFailed, v1.SandboxLost, v1.SandboxQueued, v1.SandboxDeleting},
 	v1.SandboxStopping:   {v1.SandboxStopped, v1.SandboxFailed, v1.SandboxLost, v1.SandboxDeleting},
 	v1.SandboxStopped:    {v1.SandboxPending, v1.SandboxStarting, v1.SandboxRunning, v1.SandboxLost, v1.SandboxDeleting},
 	v1.SandboxFailed:     {v1.SandboxPending, v1.SandboxStarting, v1.SandboxRunning, v1.SandboxDeleting},
 	v1.SandboxLost:       {v1.SandboxRecovering, v1.SandboxFailed, v1.SandboxDeleting},
-	v1.SandboxRecovering: {v1.SandboxStarting, v1.SandboxRunning, v1.SandboxFailed, v1.SandboxDeleting},
+	v1.SandboxRecovering: {v1.SandboxPending, v1.SandboxStarting, v1.SandboxRunning, v1.SandboxStopped, v1.SandboxFailed, v1.SandboxDeleting},
 	v1.SandboxDeleting:   nil,
 }))
 

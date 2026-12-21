@@ -9,8 +9,8 @@ MCSucc == [s \in MCStates |->
     CASE s = "Failed" -> {"Deleting", "Pending", "Running", "Starting"}
       [] s = "Lost" -> {"Deleting", "Failed", "Recovering"}
       [] s = "Pending" -> {"Deleting", "Failed", "Running", "Starting", "Stopped"}
-      [] s = "Queued" -> {"Deleting", "Failed", "Lost", "Pending", "Running", "Starting"}
-      [] s = "Recovering" -> {"Deleting", "Failed", "Running", "Starting"}
+      [] s = "Queued" -> {"Deleting", "Failed", "Lost", "Pending", "Running", "Starting", "Stopped"}
+      [] s = "Recovering" -> {"Deleting", "Failed", "Pending", "Running", "Starting", "Stopped"}
       [] s = "Running" -> {"Deleting", "Failed", "Lost", "Queued", "Starting", "Stopped", "Stopping"}
       [] s = "Starting" -> {"Deleting", "Failed", "Lost", "Running", "Stopped", "Stopping"}
       [] s = "Stopped" -> {"Deleting", "Lost", "Pending", "Running", "Starting"}
