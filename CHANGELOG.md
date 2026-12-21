@@ -71,6 +71,8 @@ refused before it is pushed.
   is.
 - **Following a device's activity misses no entry.** One written while the
   entries before it are read comes after them.
+- **A device follows the last policy it was given.** A change made while
+  the computer starts serving again after another one is served as well.
 
 ## v0.26.1 - 2026-12-12
 

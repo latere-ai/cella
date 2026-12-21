@@ -144,6 +144,9 @@ type Engine struct {
 	streaming bool
 	upgrade   string
 	cancel    context.CancelCauseFunc
+	// reloads counts the policies Reload took, by which a run sees that the
+	// one its driver was built from is no longer the last.
+	reloads int
 	// started is the engine's Run; running is one device's run within it.
 	started bool
 	running bool
@@ -606,7 +609,7 @@ func (e *Engine) serveOnce(ctx context.Context) (bool, error) {
 	// to change both.
 	e.allowMu.Lock()
 	e.mu.Lock()
-	policy := e.policy
+	policy, reloads := e.policy, e.reloads
 	e.mu.Unlock()
 	e.allowed, e.saved = nil, nil
 	e.allowMu.Unlock()
@@ -649,14 +652,14 @@ func (e *Engine) serveOnce(ctx context.Context) (bool, error) {
 	runCtx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	e.mu.Lock()
-	e.driver, e.host, e.cancel = d, host, cancel
-	key := e.key
-	paused := e.paused
-	e.mu.Unlock()
-	if paused {
-		// A pause asked while the driver was being built.
+	if e.paused || e.reloads != reloads {
+		// A pause or a reload asked while the driver was being built.
+		e.mu.Unlock()
 		return true, nil
 	}
+	e.driver, e.host, e.cancel = d, host, cancel
+	key := e.key
+	e.mu.Unlock()
 	e.setState(StateStarting, "")
 	expiry := time.AfterFunc(key.ExpiresAt.Sub(e.cfg.Now()), func() { cancel(errKeyExpired) })
 	defer expiry.Stop()
@@ -1292,6 +1295,7 @@ func (e *Engine) Reload() error {
 	}
 	e.mu.Lock()
 	e.policy = policy
+	e.reloads++
 	if e.cancel != nil {
 		e.cancel(errReload)
 	}

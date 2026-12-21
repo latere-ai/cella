@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -424,6 +425,50 @@ func TestRefusedKeyOfALiveDeviceIsReplaced(t *testing.T) {
 	}
 	if e.Status().State != StateOnline {
 		t.Errorf("the engine reads %+v", e.Status())
+	}
+}
+
+// TestReloadWhileTheDriverIsBuilt: a policy read again while the engine
+// builds the driver of the one before it is the one served.
+func TestReloadWhileTheDriverIsBuilt(t *testing.T) {
+	sandboxRuntime(t)
+	paths := testPaths(t)
+	keys := OpenKeys(paths.KeyFile())
+	connected(t, paths, keys)
+	p := newStubPlane(t)
+	docs := filepath.Join(paths.Home, "docs")
+	var e *Engine
+	var built atomic.Int32
+	e = testEngine(Config{Paths: paths, URL: p.url, Keys: keys, Account: &fakeAccount{exists: true}, Version: "test",
+		NewDriver: func(o local.Options) (runtime.Driver, error) {
+			d, err := local.New(o)
+			if err != nil || built.Add(1) > 1 {
+				return d, err
+			}
+			policy, _, err := LoadPolicy(paths.PolicyFile())
+			if err == nil {
+				err = os.MkdirAll(docs, 0o700)
+			}
+			if err == nil {
+				policy.Folders = []Folder{{Path: "~/docs"}}
+				err = SavePolicy(paths.PolicyFile(), policy)
+			}
+			if err == nil {
+				err = e.Reload()
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			return d, nil
+		}})
+	running(t, e)
+	p.waitConnected(t)
+	host, ok := p.live()
+	if !ok || host == nil {
+		t.Fatal("the computer is not live")
+	}
+	if want := []v1.HostGrant{{Path: docs}}; !slices.Equal(host.Grants, want) {
+		t.Errorf("the control plane holds the folders %+v, want %+v", host.Grants, want)
 	}
 }
 
