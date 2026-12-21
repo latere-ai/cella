@@ -156,8 +156,10 @@ func inheritEgress(obj *v1.Sandbox, parent *v1.Sandbox) {
 // contract marks a boundary. Every offending path is named in one error,
 // because a caller that widened three fields learns all three in one round.
 //
-// The rules are numbered as spec 003 numbers them.
-func boundary(obj *v1.Sandbox, parent *v1.Sandbox, now time.Time) error {
+// The rules are numbered as spec 003 numbers them. grants is what rules 6 and 7
+// answered: they weigh the child against what the parent has left, which is one
+// question when the child is made and another once it exists.
+func boundary(obj *v1.Sandbox, parent *v1.Sandbox, grants []string) error {
 	if parent == nil {
 		return nil
 	}
@@ -251,22 +253,8 @@ func boundary(obj *v1.Sandbox, parent *v1.Sandbox, now time.Time) error {
 		}
 	}
 
-	// 6: a child never outlives its parent.
-	if ttlOutlivesParent(obj.Spec.Lifecycle.TTL, parent.Status.ExpiresAt, now) {
-		add(pathTTL)
-	}
-
-	// 7: the two spawn axes. A parent with no generations left creates
-	// nothing at all, which is this rule; a parent with no budget left is
-	// the ledger's refusal at the debit and not a manifest that exceeds
-	// anything, so the containment is read only where a unit remains.
-	remaining := parent.Status.Spawn.Budget - parent.Status.Spawn.Used
-	if parent.Status.Spawn.Depth <= 0 || obj.Spec.Mesh.Spawn.Depth > parent.Status.Spawn.Depth-1 {
-		add(pathSpawnDepth)
-	}
-	if remaining > 0 && obj.Spec.Mesh.Spawn.Budget > remaining-1 {
-		add(pathSpawnBudget)
-	}
+	// 6 and 7: the child's life and its spawn axes.
+	paths = append(paths, grants...)
 
 	// 8: a mesh never spans environments, so neither does a tree.
 	if obj.Spec.Environment != parent.Spec.Environment {
@@ -283,6 +271,45 @@ func boundary(obj *v1.Sandbox, parent *v1.Sandbox, now time.Time) error {
 		return nil
 	}
 	return failPaths("boundary_exceeded", "A spawned sandbox cannot exceed its parent's boundary: "+strings.Join(paths, ", ")+".", paths)
+}
+
+// spawnGrants is rules 6 and 7 for a child being made.
+func spawnGrants(obj *v1.Sandbox, parent *v1.Sandbox, now time.Time) []string {
+	if parent == nil {
+		return nil
+	}
+	var paths []string
+	// 6: a child never outlives its parent.
+	if ttlOutlivesParent(obj.Spec.Lifecycle.TTL, parent.Status.ExpiresAt, now) {
+		paths = append(paths, pathTTL)
+	}
+	// 7: the two spawn axes. A parent with no generations left creates
+	// nothing at all, which is this rule; a parent with no budget left is
+	// the ledger's refusal at the debit and not a manifest that exceeds
+	// anything, so the containment is read only where a unit remains.
+	remaining := parent.Status.Spawn.Budget - parent.Status.Spawn.Used
+	if parent.Status.Spawn.Depth <= 0 || obj.Spec.Mesh.Spawn.Depth > parent.Status.Spawn.Depth-1 {
+		paths = append(paths, pathSpawnDepth)
+	}
+	if remaining > 0 && obj.Spec.Mesh.Spawn.Budget > remaining-1 {
+		paths = append(paths, pathSpawnBudget)
+	}
+	return paths
+}
+
+// heldGrants is rules 6 and 7 for a child that exists, under an update of its
+// parent. An update moves no expiry, so rule 6 has nothing to hold. The spawn
+// axes are held only where the update changes the parent's own: a depth lowered
+// below the generations the child may still make is refused, and a lowered
+// budget bounds what the parent may still give out and takes back nothing a
+// child already holds. updated carries the status from before the update, whose
+// spawn grant is what the parent declared until now.
+func heldGrants(child *v1.Sandbox, updated *v1.Sandbox) []string {
+	depth := updated.Spec.Mesh.Spawn.Depth
+	if depth != updated.Status.Spawn.Depth && child.Spec.Mesh.Spawn.Depth > max(depth-1, 0) {
+		return []string{pathSpawnDepth}
+	}
+	return nil
 }
 
 // ttlOutlivesParent reports whether the child's time to live ends after the
@@ -307,10 +334,12 @@ func ttlOutlivesParent(ttl v1.Duration, parentExpiry, now time.Time) bool {
 // The error names the descendant so a caller learns which child blocked it,
 // and the paths it exceeds.
 //
-// The caller passes the updated parent and each live immediate child; the
-// control plane owns the tree and this package owns the rule.
-func DescendantOutsideBoundary(updated *v1.Sandbox, child *v1.Sandbox, now time.Time) error {
-	err := boundary(child, updated, now)
+// The caller passes the updated parent, with the status it had before the
+// update, and each live immediate child; the control plane owns the tree and
+// this package owns the rule. What a child already holds does not run out with
+// the clock, so the instant is not read.
+func DescendantOutsideBoundary(updated *v1.Sandbox, child *v1.Sandbox, _ time.Time) error {
+	err := boundary(child, updated, heldGrants(child, updated))
 	if err == nil {
 		return nil
 	}

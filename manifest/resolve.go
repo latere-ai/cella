@@ -204,7 +204,7 @@ func Resolve(ctx context.Context, in *v1.Sandbox, o Options) (*Resolved, error) 
 	if err = semantic(&obj, o); err != nil {
 		return nil, err
 	}
-	if err = boundary(&obj, o.Parent, resolveNow(o)); err != nil {
+	if err = boundary(&obj, o.Parent, spawnGrants(&obj, o.Parent, resolveNow(o))); err != nil {
 		return nil, err
 	}
 	admitted, err := capabilities(&obj, env, o)

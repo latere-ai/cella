@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	v1 "latere.ai/x/cella/manifest/v1"
 	driver "latere.ai/x/cella/runtime"
@@ -494,6 +495,44 @@ func TestParentCannotBeNarrowedBelowAChild(t *testing.T) {
 	// create.
 	if _, err = c.Update(ctx, below); err == nil || !strings.Contains(err.Error(), first.Status.ID) {
 		t.Fatalf("Update narrowing below a live child answered %v, want a refusal naming %s", err, first.Status.ID)
+	}
+}
+
+// TestAParentWithAChildIsStillUpdated: an update that changes nothing of a
+// child's boundary is accepted however much time passed and however much of the
+// budget the child holds, and a changed budget is what the next spawn is held
+// to.
+func TestAParentWithAChildIsStillUpdated(t *testing.T) {
+	c, _, clock := newFake(t, Options{})
+	ctx := t.Context()
+	wide := root("planner", 4, 2)
+	wide.Spec.Lifecycle.TTL = "24h"
+	parent, err := realized(ctx, c, wide, "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := child("worker", 3, 1)
+	worker.Spec.Lifecycle.TTL = v1.Duration(parent.Status.ExpiresAt.Sub(clock.Now()).String())
+	if _, err = realizedSpawn(ctx, c, worker, parent, 0); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(time.Hour)
+	if parent, err = c.Get(ctx, parent.Status.ID, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	parent.Metadata.Labels = map[string]string{"team": "b"}
+	if parent, err = c.Update(ctx, parent); err != nil {
+		t.Fatalf("a change of the parent's labels: %v", err)
+	}
+	parent.Spec.Mesh.Spawn.Budget = 1
+	if parent, err = c.Update(ctx, parent); err != nil {
+		t.Fatalf("a budget lowered to what is given out: %v", err)
+	}
+	if got := parent.Status.Spawn; got.Budget != 1 || got.Used != 1 {
+		t.Errorf("the parent's grant reads %+v, want a budget of 1 with 1 used", got)
+	}
+	if _, err = c.Spawn(ctx, child("second", 0, 0), parent, 0); !errors.Is(err, ErrBudgetExhausted) {
+		t.Errorf("a spawn past the lowered budget: %v, want it exhausted", err)
 	}
 }
 

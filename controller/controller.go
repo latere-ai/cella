@@ -1729,6 +1729,9 @@ func (c *Controller) Update(ctx context.Context, obj v1.Sandbox) (v1.Sandbox, er
 	if err := c.narrowingRefusal(obj); err != nil {
 		return v1.Sandbox{}, err
 	}
+	// The grant is what the next spawn is held to, so it follows what the
+	// manifest declares; what the sandbox has already given out stays counted.
+	obj.Status.Spawn.Budget, obj.Status.Spawn.Depth = obj.Spec.Mesh.Spawn.Budget, obj.Spec.Mesh.Spawn.Depth
 	boundary, err := c.pushEgress(ctx, &obj)
 	if err != nil {
 		return v1.Sandbox{}, c.restoreEgress(ctx, held, obj, err)

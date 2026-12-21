@@ -457,6 +457,40 @@ func TestDescendantOutsideBoundary(t *testing.T) {
 	}
 }
 
+// TestAnExistingChildKeepsItsGrant: a parent's update holds a child to rules 6
+// and 7 only where it changes the parent's own spawn axes. A child that took
+// all the life and all the budget its parent had left does not stand outside
+// the boundary an hour later, and a lowered budget takes nothing back from it.
+func TestAnExistingChildKeepsItsGrant(t *testing.T) {
+	child := childSandbox()
+	child.Status.ID = "sbx_child"
+	child.Spec.Lifecycle.TTL = "24h"
+	child.Spec.Mesh.Spawn = v1.Spawn{Budget: 3, Depth: 1}
+	later := fixedNow.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		spawn   v1.Spawn
+		child   v1.Spawn
+		refused string
+	}{
+		"nothing changed":                           {v1.Spawn{Budget: 4, Depth: 2}, child.Spec.Mesh.Spawn, ""},
+		"budget lowered below the child's":          {v1.Spawn{Budget: 1, Depth: 2}, child.Spec.Mesh.Spawn, ""},
+		"depth raised":                              {v1.Spawn{Budget: 4, Depth: 3}, child.Spec.Mesh.Spawn, ""},
+		"depth lowered below the child's":           {v1.Spawn{Budget: 4, Depth: 1}, child.Spec.Mesh.Spawn, pathSpawnDepth},
+		"no generation left and the child has none": {v1.Spawn{}, v1.Spawn{}, ""},
+	} {
+		parent, held := parentSandbox(), child
+		parent.Spec.Mesh.Spawn, held.Spec.Mesh.Spawn = tc.spawn, tc.child
+		err := DescendantOutsideBoundary(&parent, &held, later)
+		var known *Error
+		switch {
+		case tc.refused == "" && err != nil:
+			t.Errorf("%s: %v, want the update accepted", name, err)
+		case tc.refused != "" && (!errors.As(err, &known) || !slices.Equal(known.Paths, []string{tc.refused})):
+			t.Errorf("%s: %v, want a refusal at %s", name, err, tc.refused)
+		}
+	}
+}
+
 // TestBoundaryRefusesAnUnparsableChildQuantity is the one rule that answers
 // with a code of its own: a quantity that does not parse is invalid_field
 // rather than a containment nobody can decide.
@@ -464,7 +498,7 @@ func TestBoundaryRefusesAnUnparsableChildQuantity(t *testing.T) {
 	parent := parentSandbox()
 	child := childSandbox()
 	child.Spec.Resources.CPU = "nonsense"
-	err := boundary(&child, &parent, fixedNow)
+	err := boundary(&child, &parent, spawnGrants(&child, &parent, fixedNow))
 	var known *Error
 	if !errors.As(err, &known) || known.Code != "invalid_field" {
 		t.Fatalf("got %v, want invalid_field", err)
@@ -474,7 +508,7 @@ func TestBoundaryRefusesAnUnparsableChildQuantity(t *testing.T) {
 	parent.Spec.Resources.Memory = "nonsense"
 	child.Spec.Resources.CPU = "1"
 	child.Spec.Resources.Memory = "64Gi"
-	if err = boundary(&child, &parent, fixedNow); err != nil {
+	if err = boundary(&child, &parent, spawnGrants(&child, &parent, fixedNow)); err != nil {
 		t.Fatalf("boundary: %v", err)
 	}
 }
@@ -484,7 +518,7 @@ func TestBoundaryRefusesAnUnparsableChildQuantity(t *testing.T) {
 func TestNoParentIsNoBoundary(t *testing.T) {
 	obj := childSandbox()
 	obj.Spec.Mesh.Spawn = v1.Spawn{Budget: 9, Depth: 9}
-	if err := boundary(&obj, nil, fixedNow); err != nil {
+	if err := boundary(&obj, nil, nil); err != nil {
 		t.Fatalf("boundary with no parent: %v", err)
 	}
 }

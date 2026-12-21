@@ -140,6 +140,12 @@ any live descendant outside its parent's boundary is refused with
 at every instant without the control plane rewriting a child's
 manifest behind its author.
 
+The spawn axes are held only against a parent whose own budget or depth
+changed in that update, and a lowered budget bounds what the parent may
+still give out; what a child already holds is not taken back. An update
+moves no expiry, so it is not weighed against a child's life.
+`status.spawn.budget` and `.depth` follow the update, and `used` stays.
+
 ### Cascade
 
 Deleting a sandbox deletes its descendants deepest generation first,
