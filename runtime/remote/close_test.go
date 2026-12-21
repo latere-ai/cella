@@ -83,3 +83,57 @@ func TestARefusedWriteEndsTheLinkWhenNoCloseFollows(t *testing.T) {
 		t.Errorf("the link took %s to end", waited)
 	}
 }
+
+// TestAnAnswerOutlivesItsLink: what a worker said of an operation before its
+// connection ended is what the caller reads after it, however often it asks:
+// that the command started, and the code it ended with.
+func TestAnAnswerOutlivesItsLink(t *testing.T) {
+	code := 7
+	for range 20 {
+		l := openRawLink(t, remote.LinkOptions{})
+		operation, other := remote.NewOperationID(), remote.NewOperationID()
+		channel, silent := l.link.Open(operation, false), l.link.Open(other, false)
+		l.send(t, operation, remote.Message{Type: remote.MessageStarted, Operation: operation, OK: true})
+		l.send(t, operation, remote.Message{Type: remote.MessageResult, Operation: operation, OK: true, Response: &remote.Response{Exit: &code}})
+		_ = l.peer.Close()
+		select {
+		case <-l.ended:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the link did not end with its connection")
+		}
+		if err := channel.Accepted(t.Context()); err != nil {
+			t.Fatalf("a command that had started reads %v", err)
+		}
+		for range 2 {
+			res, err := channel.Result(t.Context())
+			if err != nil || res.Exit == nil || *res.Exit != code {
+				t.Fatalf("a command that had ended with %d reads %+v, %v", code, res.Exit, err)
+			}
+		}
+		if _, err := silent.Result(t.Context()); err == nil {
+			t.Fatal("an operation the worker never answered reads as answered")
+		}
+	}
+}
+
+// TestACommandThatStartedIsNotRefused: a command that started and then failed
+// has started, and its failure is its result.
+func TestACommandThatStartedIsNotRefused(t *testing.T) {
+	for range 20 {
+		l := openRawLink(t, remote.LinkOptions{})
+		operation, next := remote.NewOperationID(), remote.NewOperationID()
+		channel, after := l.link.Open(operation, false), l.link.Open(next, false)
+		l.send(t, operation, remote.Message{Type: remote.MessageStarted, Operation: operation, OK: true})
+		l.send(t, operation, remote.Message{Type: remote.MessageResult, Operation: operation, Error: remote.EncodeError(context.DeadlineExceeded)})
+		l.send(t, next, remote.Message{Type: remote.MessageResult, Operation: next, OK: true})
+		if _, err := after.Result(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := channel.Accepted(t.Context()); err != nil {
+			t.Fatalf("a command that had started reads as refused with %v", err)
+		}
+		if _, err := channel.Result(t.Context()); err == nil {
+			t.Fatal("a command that failed reads as done")
+		}
+	}
+}

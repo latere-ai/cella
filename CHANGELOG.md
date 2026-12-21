@@ -46,6 +46,8 @@ refused before it is pushed.
   that the command was lost with the process that held it.
 - **The local runtime removes a command's output from the disk once the
   command is closed.** It stayed until the sandbox was deleted.
+- **A command that finished just before its worker's connection dropped
+  reports its exit code** instead of a lost connection.
 
 ## v0.26.1 - 2026-12-12
 

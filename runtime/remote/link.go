@@ -237,7 +237,7 @@ func (l *Link) Open(operation string, withResizes bool) *Channel {
 		link: l, operation: operation,
 		incoming: map[byte]*inbound{}, outgoing: map[byte]*outbound{},
 		granted: make(chan struct{}), finished: make(chan struct{}),
-		result: make(chan Message, 1), started: make(chan Message, 1),
+		started:   make(chan Message, 1),
 		cancelled: make(chan struct{}),
 	}
 	if withResizes {
@@ -404,8 +404,9 @@ type Channel struct {
 	// reason rather than wait for bytes nobody will send.
 	ended error
 
-	resizes      chan [2]int
-	result       chan Message
+	resizes chan [2]int
+	// reply is the far side's answer, set before finished is closed.
+	reply        Message
 	answered     sync.Once
 	finished     chan struct{}
 	sent         sync.Once
@@ -496,23 +497,27 @@ func (c *Channel) Event(e Event) error {
 
 // Result waits for the operation's answer. A link that ended first is the
 // error that ended it, so a caller never waits on a worker that went away.
+// An answer that had arrived is the operation's, whatever ended after it.
 func (c *Channel) Result(ctx context.Context) (Response, error) {
+	var ended error
 	select {
-	case m := <-c.result:
-		if m.Error != nil {
-			return Response{}, m.Error.Err()
-		}
-		if m.Response == nil {
-			return Response{}, nil
-		}
-		return *m.Response, nil
+	case <-c.finished:
 	case <-c.cancelled:
-		return Response{}, ErrLinkClosed
+		ended = ErrLinkClosed
 	case <-c.link.Done():
-		return Response{}, c.link.Err()
+		ended = c.link.Err()
 	case <-ctx.Done():
-		return Response{}, ctx.Err()
+		ended = ctx.Err()
 	}
+	select {
+	case <-c.finished:
+	default:
+		return Response{}, ended
+	}
+	if err := c.reply.Error.Err(); err != nil || c.reply.Response == nil {
+		return Response{}, err
+	}
+	return *c.reply.Response, nil
 }
 
 // Accept says the driver call was created and its sub-streams are live, or
@@ -534,28 +539,29 @@ func (c *Channel) accepted(m Message) {
 // that answered the operation instead refused it before the call existed, and
 // that refusal is what a caller of Exec, Attach or Logs reads.
 func (c *Channel) Accepted(ctx context.Context) error {
+	var ended error
 	select {
 	case m := <-c.started:
-		if m.Error != nil {
-			return m.Error.Err()
-		}
-		return nil
-	case m := <-c.result:
-		// Put it back: the caller may still wait on the result, and an
-		// operation that answered before it started answered with its
-		// refusal.
-		c.answered.Do(func() {})
-		c.result <- m
-		if m.Error != nil {
-			return m.Error.Err()
-		}
-		return nil
+		return m.Error.Err()
+	case <-c.finished:
 	case <-c.cancelled:
-		return ErrLinkClosed
+		ended = ErrLinkClosed
 	case <-c.link.Done():
-		return c.link.Err()
+		ended = c.link.Err()
 	case <-ctx.Done():
-		return ctx.Err()
+		ended = ctx.Err()
+	}
+	// What the worker had said by then stands, its start before its answer.
+	select {
+	case m := <-c.started:
+		return m.Error.Err()
+	default:
+	}
+	select {
+	case <-c.finished:
+		return c.reply.Error.Err()
+	default:
+		return ended
 	}
 }
 
@@ -582,7 +588,7 @@ func (c *Channel) Answer(res Response, err error) error {
 // side, which reads nothing more of it and grants nothing more.
 func (c *Channel) answer(m Message) {
 	c.answered.Do(func() {
-		c.result <- m
+		c.reply = m
 		close(c.finished)
 	})
 }
