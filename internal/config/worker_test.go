@@ -91,6 +91,7 @@ func TestLoadWorkerRefusals(t *testing.T) {
 		{"a podman socket that is not a path", map[string]string{"CELLA_PODMAN_SOCKET": "podman.sock"}, "CELLA_PODMAN_SOCKET"},
 		{"a sandbox count that is not one", map[string]string{"CELLA_CAPACITY_SANDBOXES": "many"}, "CELLA_CAPACITY_SANDBOXES"},
 		{"a negative sandbox count", map[string]string{"CELLA_CAPACITY_SANDBOXES": "-1"}, "CELLA_CAPACITY_SANDBOXES"},
+		{"a memory that is not a quantity", map[string]string{"CELLA_CAPACITY_MEMORY": "64GB"}, "CELLA_CAPACITY_MEMORY"},
 		{"labels that are not pairs", map[string]string{"CELLA_WORKER_LABELS": "region"}, "CELLA_WORKER_LABELS"},
 		{"a consent that is not a boolean", map[string]string{"CELLA_ALLOW_UNSAFE_NATIVE": "yes"}, "CELLA_ALLOW_UNSAFE_NATIVE"},
 		{"a hatch that is not a boolean", map[string]string{"CELLA_INSECURE_CONTROL_PLANE": "yes"}, "CELLA_INSECURE_CONTROL_PLANE"},

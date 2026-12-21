@@ -105,6 +105,7 @@ func TestPoolConfigRefusals(t *testing.T) {
 		{"a size beyond the bound", map[string]string{"CELLA_POOL_SIZE": "100000"}, "CELLA_POOL_SIZE"},
 		{"a cpu that is not a quantity", map[string]string{"CELLA_POOL_SIZE": "1", "CELLA_POOL_CPU": "half"}, "CELLA_POOL_CPU"},
 		{"a memory that is not a quantity", map[string]string{"CELLA_POOL_SIZE": "1", "CELLA_POOL_MEMORY": "lots"}, "CELLA_POOL_MEMORY"},
+		{"a capacity that is not a quantity", map[string]string{"CELLA_CAPACITY_MEMORY": "64GB"}, "CELLA_CAPACITY_MEMORY"},
 		{"a disk that is not a quantity", map[string]string{"CELLA_POOL_SIZE": "1", "CELLA_POOL_DISK": "big"}, "CELLA_POOL_DISK"},
 		{"an in-flight cap of zero", map[string]string{"CELLA_POOL_SIZE": "1", "CELLA_POOL_IN_FLIGHT": "0"}, "CELLA_POOL_IN_FLIGHT"},
 		{"a grace beyond the bound", map[string]string{"CELLA_POOL_SIZE": "1", "CELLA_POOL_GRACE": "48h"}, "CELLA_POOL_GRACE"},

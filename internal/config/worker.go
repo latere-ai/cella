@@ -121,9 +121,9 @@ func LoadWorker(getenv Getenv) (WorkerConfig, error) {
 // alone, which is the right answer for a single worker on one machine.
 func workerCapacity(getenv Getenv, problems *[]string) v1.Capacity {
 	c := v1.Capacity{
-		CPU:    v1.Quantity(strings.TrimSpace(getenv("CELLA_CAPACITY_CPU"))),
-		Memory: v1.Quantity(strings.TrimSpace(getenv("CELLA_CAPACITY_MEMORY"))),
-		Disk:   v1.Quantity(strings.TrimSpace(getenv("CELLA_CAPACITY_DISK"))),
+		CPU:    quantity(getenv, "CELLA_CAPACITY_CPU", problems),
+		Memory: quantity(getenv, "CELLA_CAPACITY_MEMORY", problems),
+		Disk:   quantity(getenv, "CELLA_CAPACITY_DISK", problems),
 	}
 	if raw := strings.TrimSpace(getenv("CELLA_CAPACITY_SANDBOXES")); raw != "" {
 		value, err := strconv.Atoi(raw)
