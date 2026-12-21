@@ -313,7 +313,7 @@ func (d *Driver) attach(caller context.Context, r *record, spec hostsandbox.Stag
 		_, _ = io.Copy(in, req.Stdin)
 		_ = in.Close()
 	}()
-	e := &attachedExec{d: d, id: id, name: spec.Name, cancel: cancel, stdout: outR, stderr: errR, done: make(chan struct{})}
+	e := &attachedExec{d: d, id: id, name: spec.Name, cancel: cancel, stdout: outR, stderr: errR, outputs: [2]*io.PipeWriter{outW, errW}, done: make(chan struct{})}
 	if d.attached[id] == nil {
 		d.attached[id] = map[*attachedExec]struct{}{}
 	}
@@ -361,7 +361,9 @@ type attachedExec struct {
 	cancel context.CancelFunc
 	stdout *io.PipeReader
 	stderr *io.PipeReader
-	lost   atomic.Bool
+	// outputs are what the command's output is copied into.
+	outputs [2]*io.PipeWriter
+	lost    atomic.Bool
 
 	done chan struct{}
 	code int
@@ -389,13 +391,19 @@ func (e *attachedExec) Close() error {
 	return nil
 }
 
-// end kills the command's process group without waiting.
-func (e *attachedExec) end() { e.cancel() }
+// end kills the command's process group without waiting. Its output ends with
+// it, since a copy into a pipe nobody reads would hold the command's exit.
+func (e *attachedExec) end() {
+	e.cancel()
+	for _, w := range e.outputs {
+		_ = w.Close()
+	}
+}
 
 // lose ends the command as lost with the process that held it.
 func (e *attachedExec) lose() {
 	e.lost.Store(true)
-	e.cancel()
+	e.end()
 	<-e.done
 }
 

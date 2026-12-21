@@ -38,6 +38,8 @@ refused before it is pushed.
 - **Changing a running sandbox's secrets no longer takes its proxy, trust
   and token variables away** on the native runtime, and on podman for a
   sandbox taken from a warm pool.
+- **A computer's worker stops and reconnects though a command still has
+  output nobody read.** Closing such a command waited for its reader.
 
 ## v0.26.1 - 2026-12-12
 

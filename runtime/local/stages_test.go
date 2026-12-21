@@ -110,6 +110,40 @@ func TestAttachedCommands(t *testing.T) {
 	}
 }
 
+// TestAnAttachedCommandNobodyReadsEnds: a command whose output nobody reads
+// any longer ends when it is closed and when the driver is.
+func TestAnAttachedCommandNobodyReadsEnds(t *testing.T) {
+	shim(t)
+	h := newHost(t)
+	for name, end := range map[string]func(*Driver, driver.Exec) error{
+		"the command": func(_ *Driver, e driver.Exec) error { return e.Close() },
+		"the driver":  func(d *Driver, _ driver.Exec) error { return d.Close() },
+	} {
+		d := h.open(t, Options{Lookup: os.LookupEnv})
+		sandbox(t, d, driver.CreateSpec{ID: "sbx_unread"})
+		e, err := d.Exec(t.Context(), "sbx_unread", driver.ExecRequest{Command: []string{"yes"}, Stdin: strings.NewReader("")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.ReadFull(e.Stdout(), make([]byte, 1024)); err != nil {
+			t.Fatal(err)
+		}
+		closed := make(chan error, 1)
+		go func() { closed <- end(d, e) }()
+		select {
+		case err := <-closed:
+			if err != nil {
+				t.Errorf("closing %s answered %v", name, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("closing %s waits on output nobody reads", name)
+		}
+		if _, err := io.Copy(io.Discard, e.Stdout()); err != nil {
+			t.Errorf("the output of a command ended with %s ends with %v", name, err)
+		}
+	}
+}
+
 // TestLostStages: a main stage that left no status fails the sandbox with
 // the reason Lost, a detached command that left none answers ErrLost, and a
 // stage handle that does not read is an error on every call that observes it.
