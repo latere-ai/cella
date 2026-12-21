@@ -312,9 +312,8 @@ func (d *Driver) denied(p string) bool {
 }
 
 // carriesDenied reports whether the tree at source holds something the deny
-// table would name once that tree is at place: a rename of a folder above a
-// denied path takes it out of the table's reach, one onto such a folder's
-// name puts something of the sandbox's there, and a removal takes it along.
+// table names once that tree is at place. Such a tree is neither moved nor
+// removed: the table names paths, so what they hold stays where it is.
 func (d *Driver) carriesDenied(source, place string) bool {
 	at, err := os.Lstat(place)
 	for _, entry := range d.deny {
