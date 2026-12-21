@@ -77,13 +77,9 @@ type Tx interface {
 type Desired interface {
 	Put(ctx context.Context, obj v1.Object, ifVersion int64) (version int64, err error) // ErrVersionConflict when the row moved; 0 creates
 	Get(ctx context.Context, kind, id string) (v1.Object, int64, error)
-	ByName(ctx context.Context, kind, owner, name string) (v1.Object, int64, error)
 	List(ctx context.Context, kind string, f Filter, page Page) (objs []v1.Object, next string, err error)
 	Delete(ctx context.Context, kind, id string) error // marks deleted; the row stays until the journal is drained
-	Count(ctx context.Context, kind, owner string) (int, error) // excludes phase Deleting and deleted rows (007)
 	PutStatus(ctx context.Context, kind, id string, status any) error // the controller's
-	LastApplied(ctx context.Context, id string) (*v1.Sandbox, error)
-	SetLastApplied(ctx context.Context, id string, s *v1.Sandbox) error
 }
 
 type Values interface { // secret values; the one decrypting method has one caller, egress.Compile (018)
@@ -153,9 +149,11 @@ the fields their tables below name.
 ### Desired state and status
 
 One row per object holds the resolved JSON, the status JSON the
-controller writes through `PutStatus`, the last applied desired state
-for [[005-lifecycle-controller]]'s update diff, a version for
-optimistic concurrency, and `deleted_at`. The API reads an object and
+controller writes through `PutStatus`, a version for optimistic
+concurrency, and `deleted_at`. The column `last_applied` stays in the
+schema until a migration drops it, and no code writes or reads it: the
+object a write replaces is what [[005-lifecycle-controller]]'s update
+diff is taken against. The API reads an object and
 its version, resolves, and `Put`s with that version; a row that moved
 in between is `ErrVersionConflict`, which [[008-api]] returns as 409
 `version_conflict`. `(kind, owner, name)` is unique among rows with
@@ -163,8 +161,7 @@ in between is `ErrVersionConflict`, which [[008-api]] returns as 409
 reused after delete. An environment's id is its name, so a create of a
 deleted environment's name takes its row, at the version after the
 deleted one's. Status carries the controller's own phases,
-`Queued` and `Recovering`, which no driver reports. `Count` is the
-count ceiling's query ([[007-admission]]).
+`Queued` and `Recovering`, which no driver reports.
 
 A sandbox's row holds two values that are credentials: the values of
 `spec.env` and the gateway credential in `status.egressState`. With
@@ -383,12 +380,11 @@ table ([[021-data-plane-workers]]); the `v1.Object` interface
 | Criterion | Test that proves it | State |
 |---|---|---|
 | Both stores pass one suite over every method of every interface; the memory store is exempt only from durability across a restart and the schema check | `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` over one `storetest` suite, the second in a test container | built for `Desired`, `Journal`, `Values` and `Leases` ([[043-postgres-store]], [[046-secret-kind]]), and for `Keys` as the suite's `Keys` case ([[067-environment-list-ports-redirect-keys]]); the seams have no accessor yet |
-| Writes inside `Tx` commit together or not at all: a desired put plus a debit, and a desired put plus a count check, under a failure injected between them | the `Transactions` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore`, `TestSpawnDebitIsAtomic` | built ([[040-mesh-and-spawn]] closed the ledger half: a spawn's debit, the child's row and its record commit together) |
+| Writes inside `Tx` commit together or not at all: a desired put plus a debit, under a failure injected between them | the `Transactions` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore`, `TestSpawnDebitIsAtomic` | built ([[040-mesh-and-spawn]] closed the ledger half: a spawn's debit, the child's row and its record commit together) |
 | `Put` with a stale version is `ErrVersionConflict`; with the current version it advances it | the `Versions` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
 | `(kind, owner, name)` is unique among live rows and reusable after delete | the `Names` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
 | A desired sandbox its driver does not list is reported `Lost`; a store that does not answer holds the lost rule and uses up no attempt at a recovery | `TestRecoveryRecreates`, `TestAStoreThatDoesNotAnswerUsesUpNoAttempt` | built |
-| `Count` excludes `Deleting` and deleted rows | the `Count` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
-| A plaintext value is returned by `Open` alone; its only caller in the tree is the control plane's compile path; both stores hold ciphertext; `Rewrap` under a new key leaves every ciphertext byte unchanged and `Open` still works | `TestValuesAreConfined`, `TestRewrapRotatesTheKey` | built ([[043-postgres-store]], [[046-secret-kind]]); the confinement test parses every non-test file and holds `Values.Open` and `Controlled.OpenValue` to one caller each |
+| A plaintext value is returned by `Open` alone; its only caller in the tree is the control plane's compile path; both stores hold ciphertext; `Rewrap` under a new key leaves every ciphertext byte unchanged and `Open` still works | `TestValuesAreConfined`, the `Rewrap` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]], [[046-secret-kind]]); the confinement test parses every non-test file and holds `Values.Open` and `Controlled.OpenValue` to one caller each |
 | `Debit` at one remaining unit under contention yields one success; `Credit` restores it | the `Ledger` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[040-mesh-and-spawn]]), with the budget carried by the debit rather than held in the row: `Debit(parentID, budget)`, `Credit`, `Used` and `Forget`, and the count under eight racing debits |
 | `Pending` returns one event per object, oldest first, and holds later events behind a deferred one; `Drop` after the retry window; `ByObject` pages newest first; `Prune` respects retention | the `Journal` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | `Append`, `ByObject` and `Prune` built ([[043-postgres-store]]); `Prune` runs on the reaper's tick over `CELLA_JOURNAL_RETENTION`, `TestRetentionPrunesWhatIsDone` and `TestReapPrunesTheJournal`, and the memory journal keeps a ring of `CELLA_JOURNAL_CAP` per object, `TestTheMemoryJournalKeepsARing` ([[062-journal-retention]]); `Prune` keeps each object's newest row so its `seq` counts on, the `Sequence` case, and `After` and `Watch` serve the following feed, the `Follow` case and `TestBroadcastDropsASlowSubscriber` ([[066-events-follow]]); delivery waits for [[009-events]] |
 | The queue orders by priority, fair share, arrival; capacity in use equals the sum over the named phases after a restart; no table holds the queue | `TestSchedulerHonorsQueueOrder`, `TestCapacitySurvivesARestart`, `TestTheQueueTableIsGone` | built ([[057-scheduling-queue]]), with the order read by the controller from the `Queued` rows rather than by a `Dequeue` over a table of its own |
@@ -398,4 +394,4 @@ table ([[021-data-plane-workers]]); the `v1.Object` interface
 | Two holders contend for one lease; one holds; the other acquires after the TTL lapses | the `Leases` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built, with renewal at a third of the term and a release on Close ([[043-postgres-store]]) |
 | No package outside `internal/store` imports the Postgres driver or the migrator | `TestDriverIsConfined` | built ([[043-postgres-store]]) |
 | `Open` refuses a store without the key, and one under another key, once any row is sealed, naming the count and the first row; a sealed pair copied into another row does not open there; `Rewrap` fails whole where a row it read is written before its write; `UnsealCredentials` and `Unseal` take the database to the schema before migration 7 with every value in its row, and refuse while a replica holds the writer lease; the clearing of deleted rows is paged | `TestOpenRefusesAKeyThatDoesNotOpenTheRows`, `TestASealedPairDoesNotOpenInAnotherRow`, `TestARotationThatRacesAWriteRotatesNothing`, `TestUnsealTakesTheDatabaseBack`, `TestAMaintenanceRunWaitsForNoWriter`, `TestRotateMovesTheKey`, `TestSealCredentialsReadsEveryPage`, `TestSealedCredentialsNamesItsMigration` | built |
-| With `CELLA_SECRET_KEY`, no row of any table holds a sandbox's environment value or gateway credential after a create, an update, a status write and a delete, and every read by id, by name and in a list returns the object written, on both stores; an earlier release cannot decode a sealed row; a row an earlier release wrote reads as written and `SealCredentials` seals each live one and clears each deleted one once, keeping the row's version; a row written in the clear after a seal reads as written; a store without the key keeps the values in the clear, and a sealed row fails its load as one under another key does; `Rewrap` moves the sealed rows' data keys; a row the rewrite cannot open is reported and left; the down migration refuses a table holding a sealed row; `cellad serve` logs what the rewrite did and fails nothing | `TestNoRowHoldsACredential`, `TestRowsAnEarlierReleaseWroteAreRead`, `TestAWriteInTheClearAfterASealStands`, `TestAStoreWithoutAKeyKeepsTheValues`, `TestARotationRewrapsTheSealedCredentials`, `TestSealCredentialsReportsWhatItCannotSeal`, `TestTheSealedColumnsOutliveTheirValues`, the `Credentials` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore`, `TestSealCredentialsIsLoggedAndFailsNothing` | built |
+| With `CELLA_SECRET_KEY`, no row of any table holds a sandbox's environment value or gateway credential after a create, an update, a status write and a delete, and every read by id and in a list returns the object written, on both stores; an earlier release cannot decode a sealed row; a row an earlier release wrote reads as written and `SealCredentials` seals each live one and clears each deleted one once, keeping the row's version; a row written in the clear after a seal reads as written; a store without the key keeps the values in the clear, and a sealed row fails its load as one under another key does; `Rewrap` moves the sealed rows' data keys; a row the rewrite cannot open is reported and left; the down migration refuses a table holding a sealed row; `cellad serve` logs what the rewrite did and fails nothing | `TestNoRowHoldsACredential`, `TestRowsAnEarlierReleaseWroteAreRead`, `TestAWriteInTheClearAfterASealStands`, `TestAStoreWithoutAKeyKeepsTheValues`, `TestARotationRewrapsTheSealedCredentials`, `TestSealCredentialsReportsWhatItCannotSeal`, `TestTheSealedColumnsOutliveTheirValues`, the `Credentials` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore`, `TestSealCredentialsIsLoggedAndFailsNothing` | built |

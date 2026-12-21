@@ -56,9 +56,6 @@ func TestStoreOperationsAreMeasured(t *testing.T) {
 	if err := c.Write(t.Context(), obj, "created"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Events(t.Context(), obj.Status.ID, 10); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := c.Acquire(t.Context(), "reaper", time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +69,7 @@ func TestStoreOperationsAreMeasured(t *testing.T) {
 	got := rec.read()
 	// Save reads the environment back before it writes, so load is observed
 	// twice. The vocabulary is what the label is held to, not the count.
-	want := []string{store.OpAcquire, store.OpEvents, store.OpLoad, store.OpRemove, store.OpSave, store.OpWrite}
+	want := []string{store.OpAcquire, store.OpLoad, store.OpRemove, store.OpSave, store.OpWrite}
 	for _, op := range want {
 		if !slices.Contains(got, op) {
 			t.Errorf("%s was not measured: %v", op, got)

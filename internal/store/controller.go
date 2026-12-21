@@ -372,19 +372,6 @@ func (c *Controlled) record(ctx context.Context, mutation string, obj v1.Sandbox
 	return journalRow(rec, c.delivery)
 }
 
-// Events reads one object's journal, newest first. It is what a test and an
-// operator read to see the order a sandbox went through.
-func (c *Controlled) Events(ctx context.Context, id string, limit int) ([]Event, error) {
-	defer c.observe(OpEvents, time.Now())
-	var events []Event
-	err := c.store.Tx(ctx, func(tx Tx) error {
-		var err error
-		events, _, err = tx.Journal().ByObject(ctx, id, Page{Limit: limit})
-		return err
-	})
-	return events, err
-}
-
 // Acquire is the controller's lease seam: this process takes or renews the
 // named lease, and the store renews it underneath until it is released.
 func (c *Controlled) Acquire(ctx context.Context, name string, ttl time.Duration) (bool, error) {

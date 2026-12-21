@@ -52,7 +52,6 @@ var cases = []struct {
 }{
 	{"Versions", versions},
 	{"Names", names},
-	{"Count", count},
 	{"Lists", lists},
 	{"Status", status},
 	{"Sizes", sizes},
@@ -136,12 +135,12 @@ func names(t TB, open Opener) {
 		return err
 	})
 	with(t, s, func(tx store.Tx) error {
-		got, err := tx.Desired().ByName(ctx, store.KindSandbox, "alice", "shared")
+		rows, _, err := tx.Desired().List(ctx, store.KindSandbox, store.Filter{Owner: "alice"}, store.Page{})
 		if err != nil {
 			return err
 		}
-		if got.ID != "sbx_c" {
-			t.Errorf("the live row of the reused name is %s", got.ID)
+		if got := ids(rows); !equal(got, []string{"sbx_c"}) {
+			t.Errorf("the live rows of the reused name's owner are %v", got)
 		}
 		return nil
 	})
@@ -181,36 +180,6 @@ func names(t TB, open Opener) {
 	fails(t, s, store.ErrVersionConflict, "a create over a live environment", func(tx store.Tx) error {
 		_, err := tx.Desired().Put(ctx, env, 0)
 		return err
-	})
-	fails(t, s, store.ErrNotFound, "a name nobody holds", func(tx store.Tx) error {
-		_, err := tx.Desired().ByName(ctx, store.KindSandbox, "alice", "nothing")
-		return err
-	})
-}
-
-// count: the ceiling of design 007 counts live rows that are not on their way
-// out.
-func count(t TB, open Opener) {
-	s := opened(t, open, Key)
-	ctx := context.Background()
-	put(t, s, object("sbx_a", "alice", "one"), 0)
-	put(t, s, object("sbx_b", "alice", "two"), 0)
-	deleting := object("sbx_c", "alice", "three")
-	deleting.Phase = store.PhaseDeleting
-	put(t, s, deleting, 0)
-	put(t, s, object("sbx_d", "bob", "one"), 0)
-	with(t, s, func(tx store.Tx) error {
-		return tx.Desired().Delete(ctx, store.KindSandbox, "sbx_b")
-	})
-	with(t, s, func(tx store.Tx) error {
-		n, err := tx.Desired().Count(ctx, store.KindSandbox, "alice")
-		if err != nil {
-			return err
-		}
-		if n != 1 {
-			t.Errorf("the owner's count is %d, want 1: a deleted row and a Deleting row are not counted", n)
-		}
-		return nil
 	})
 }
 
@@ -277,50 +246,21 @@ func lists(t TB, open Opener) {
 	}
 }
 
-// status: the controller's own column, and the last applied desired state.
+// status: the controller's own column.
 func status(t TB, open Opener) {
 	s := opened(t, open, Key)
 	ctx := context.Background()
 	version := put(t, s, object("sbx_a", "alice", "one"), 0)
 	with(t, s, func(tx store.Tx) error {
-		if err := tx.Desired().PutStatus(ctx, store.KindSandbox, "sbx_a", "", nil, []byte(`{"phase":"Running"}`)); err != nil {
-			return err
-		}
-		return tx.Desired().SetLastApplied(ctx, "sbx_a", []byte(`{"image":"one"}`))
+		return tx.Desired().PutStatus(ctx, store.KindSandbox, "sbx_a", "", nil, []byte(`{"phase":"Running"}`))
 	})
 	got := get(t, s, "sbx_a")
 	sameJSON(t, got.Status, []byte(`{"phase":"Running"}`), "the status")
 	if got.Version != version {
 		t.Errorf("a status write moved the version from %d to %d", version, got.Version)
 	}
-	with(t, s, func(tx store.Tx) error {
-		applied, err := tx.Desired().LastApplied(ctx, "sbx_a")
-		if err != nil {
-			return err
-		}
-		sameJSON(t, applied, []byte(`{"image":"one"}`), "the last applied state")
-		return nil
-	})
 	fails(t, s, store.ErrNotFound, "a status on a row that is not there", func(tx store.Tx) error {
 		return tx.Desired().PutStatus(ctx, store.KindSandbox, "sbx_gone", "", nil, nil)
-	})
-	fails(t, s, store.ErrNotFound, "the last applied state of a row that is not there", func(tx store.Tx) error {
-		_, err := tx.Desired().LastApplied(ctx, "sbx_gone")
-		return err
-	})
-	fails(t, s, store.ErrNotFound, "a last applied write on a row that is not there", func(tx store.Tx) error {
-		return tx.Desired().SetLastApplied(ctx, "sbx_gone", nil)
-	})
-	// A write of the object keeps the last applied state, which the update
-	// diff of design 005 reads after the object it is diffed against moved.
-	put(t, s, object("sbx_a", "alice", "one"), got.Version)
-	with(t, s, func(tx store.Tx) error {
-		applied, err := tx.Desired().LastApplied(ctx, "sbx_a")
-		if err != nil {
-			return err
-		}
-		sameJSON(t, applied, []byte(`{"image":"one"}`), "the last applied state after a write of the object")
-		return nil
 	})
 }
 
@@ -1025,16 +965,12 @@ func credentials(t TB, open Opener) {
 }
 
 // readsBack asserts that one object reads back as written, at the version
-// given, by its id, by its name and in a list of its kind.
+// given, by its id and in a list of its kind.
 func readsBack(t TB, s store.Store, want store.Object, version int64, what string) {
 	t.Helper()
 	ctx := context.Background()
 	with(t, s, func(tx store.Tx) error {
 		byID, err := tx.Desired().Get(ctx, want.Kind, want.ID)
-		if err != nil {
-			return err
-		}
-		byName, err := tx.Desired().ByName(ctx, want.Kind, want.Owner, want.Name)
 		if err != nil {
 			return err
 		}
@@ -1046,7 +982,7 @@ func readsBack(t TB, s store.Store, want store.Object, version int64, what strin
 			t.Errorf("the list after %s holds %d rows", what, len(listed))
 			return nil
 		}
-		for _, got := range []store.Object{byID, byName, listed[0]} {
+		for _, got := range []store.Object{byID, listed[0]} {
 			sameJSON(t, got.Data, want.Data, "the object after "+what)
 			sameJSON(t, got.Status, want.Status, "the status after "+what)
 			if got.Version != version {

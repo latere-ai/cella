@@ -374,9 +374,14 @@ func TestARotationRewrapsTheSealedCredentials(t *testing.T) {
 	if err := bridge.Write(ctx, obj, controller.MutationCreated); err != nil {
 		t.Fatal(err)
 	}
-	n, err := bridge.Rewrap(ctx, storetest.Key, storetest.NextKey)
-	if err != nil || n != 1 {
-		t.Fatalf("Rewrap = %d, %v, want the one sealed row", n, err)
+	if err := s.Tx(ctx, func(tx store.Tx) error {
+		n, err := tx.Values().Rewrap(ctx, storetest.Key, storetest.NextKey)
+		if err == nil && n != 1 {
+			t.Errorf("Rewrap = %d, want the one sealed row", n)
+		}
+		return err
+	}); err != nil {
+		t.Fatalf("Rewrap: %v", err)
 	}
 	holds(t, loaded(t, s), "sbx_a", obj.Spec.Env, "rotated-credential")
 	holds(t, loaded(t, open(t, dsn, storetest.NextKey, time.Hour)), "sbx_a", obj.Spec.Env, "rotated-credential")

@@ -59,7 +59,7 @@ var (
 	PoolResults = []string{PoolHit, PoolMiss}
 	// StoreOps are the methods of the controller's store, which is the one
 	// caller that reaches it.
-	StoreOps = []string{OpLoad, OpSave, OpWrite, OpRemove, OpEvents, OpAcquire}
+	StoreOps = []string{OpLoad, OpSave, OpWrite, OpRemove, OpAcquire}
 	// Leases are the loops that run under one, by kind. The refill loop's
 	// lease is keyed by environment and its kind is "pool", because an
 	// environment per series would make the label unbounded.
@@ -107,7 +107,6 @@ const (
 	OpSave    = "save"
 	OpWrite   = "write"
 	OpRemove  = "remove"
-	OpEvents  = "events"
 	OpAcquire = "acquire"
 
 	LeaseWriter       = "writer"

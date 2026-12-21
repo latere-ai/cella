@@ -96,16 +96,12 @@ func TestMemoryHonorsACancelledContext(t *testing.T) {
 		}{
 			{"a write", func() error { _, err := tx.Desired().Put(gone, obj, 0); return err }},
 			{"a read", func() error { _, err := tx.Desired().Get(gone, store.KindSandbox, "sbx_a"); return err }},
-			{"a read by name", func() error { _, err := tx.Desired().ByName(gone, store.KindSandbox, "alice", "one"); return err }},
 			{"a list", func() error {
 				_, _, err := tx.Desired().List(gone, store.KindSandbox, store.Filter{}, store.Page{})
 				return err
 			}},
 			{"a delete", func() error { return tx.Desired().Delete(gone, store.KindSandbox, "sbx_a") }},
-			{"a count", func() error { _, err := tx.Desired().Count(gone, store.KindSandbox, "alice"); return err }},
 			{"a status", func() error { return tx.Desired().PutStatus(gone, store.KindSandbox, "sbx_a", "", nil, nil) }},
-			{"the last applied state", func() error { _, err := tx.Desired().LastApplied(gone, "sbx_a"); return err }},
-			{"a last applied write", func() error { return tx.Desired().SetLastApplied(gone, "sbx_a", nil) }},
 			{"a journal append", func() error {
 				_, err := tx.Journal().Append(gone, store.Event{ObjectID: "sbx_a", Type: "sandbox.created"})
 				return err

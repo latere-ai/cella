@@ -20,7 +20,6 @@ const (
 	OpSave    = "save"
 	OpWrite   = "write"
 	OpRemove  = "remove"
-	OpEvents  = "events"
 	OpAcquire = "acquire"
 )
 

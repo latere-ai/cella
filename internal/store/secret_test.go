@@ -221,33 +221,6 @@ func TestASecretUseIsWrittenWithoutARecord(t *testing.T) {
 	}
 }
 
-// TestRewrapRotatesTheKey is the key rotation of design 010 over the bridge:
-// every wrapped data key moves, no value's ciphertext does, and the store
-// reads under the new key when it returns.
-func TestRewrapRotatesTheKey(t *testing.T) {
-	bridge, _ := bound(t)
-	ctx := t.Context()
-	if _, err := bridge.WriteSecret(ctx, secret("sec_a", "github"), []byte("ghp_canary"), controller.MutationSecretCreated); err != nil {
-		t.Fatal(err)
-	}
-	next := []byte("fedcba9876543210fedcba9876543210")
-	n, err := bridge.Rewrap(ctx, key, next)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 {
-		t.Fatalf("the rotation moved %d rows, want 1", n)
-	}
-	plaintext, version, err := bridge.OpenValue(ctx, "sec_a")
-	if err != nil || string(plaintext) != "ghp_canary" || version != 1 {
-		t.Fatalf("the value after the rotation: %q %d %v", plaintext, version, err)
-	}
-	// The key the rows were sealed under is no longer the key they hold.
-	if _, err = bridge.Rewrap(ctx, key, next); err == nil {
-		t.Fatal("a rotation from the old key was accepted after the rotation")
-	}
-}
-
 // TestAStoreWithNoKeyRefusesAValue is the deployment with no key: the object
 // is written and the value is refused with the one error the API turns into
 // capability_unsupported, whichever store is underneath.

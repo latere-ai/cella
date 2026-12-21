@@ -32,6 +32,20 @@ func bound(t *testing.T) (*store.Controlled, store.Store) {
 	return store.ForController(s, "default", store.Delivered), s
 }
 
+// journaled reads one object's journal rows, newest first.
+func journaled(t *testing.T, s store.Store, id string) []store.Event {
+	t.Helper()
+	var rows []store.Event
+	if err := s.Tx(t.Context(), func(tx store.Tx) error {
+		var err error
+		rows, _, err = tx.Journal().ByObject(t.Context(), id, store.Page{})
+		return err
+	}); err != nil {
+		t.Fatalf("reading the journal of %s: %v", id, err)
+	}
+	return rows
+}
+
 // sandbox is one desired sandbox as the controller holds it.
 func sandbox(id, name string, phase v1.SandboxPhase) v1.Sandbox {
 	return v1.Sandbox{
@@ -48,7 +62,7 @@ func sandbox(id, name string, phase v1.SandboxPhase) v1.Sandbox {
 // TestBridgeRoundTrip: what the controller writes is what it reads back, with
 // the labels and annotations a recovery recreates the sandbox from.
 func TestBridgeRoundTrip(t *testing.T) {
-	c, _ := bound(t)
+	c, s := bound(t)
 	obj := sandbox("sbx_a", "work", driver.Pending)
 	if err := c.Write(t.Context(), obj, controller.MutationCreated); err != nil {
 		t.Fatalf("writing the object: %v", err)
@@ -69,10 +83,7 @@ func TestBridgeRoundTrip(t *testing.T) {
 		!got.Status.CreatedAt.Equal(obj.Status.CreatedAt) {
 		t.Errorf("the status reads back %+v", got.Status)
 	}
-	events, err := c.Events(t.Context(), "sbx_a", 10)
-	if err != nil {
-		t.Fatalf("reading the journal: %v", err)
-	}
+	events := journaled(t, s, "sbx_a")
 	if len(events) != 1 || events[0].Type != controller.MutationCreated {
 		t.Errorf("the journal reads %+v", events)
 	}
@@ -135,7 +146,7 @@ func TestBridgeForgetsWhatItRemoved(t *testing.T) {
 // journal; removing it twice is not an error, because another replica may have
 // ended it first.
 func TestBridgeRemoves(t *testing.T) {
-	c, _ := bound(t)
+	c, s := bound(t)
 	if err := c.Write(t.Context(), sandbox("sbx_a", "work", driver.Pending), controller.MutationCreated); err != nil {
 		t.Fatal(err)
 	}
@@ -151,10 +162,7 @@ func TestBridgeRemoves(t *testing.T) {
 	if len(objects) != 0 {
 		t.Errorf("the removed object is still there: %v", objects)
 	}
-	events, err := c.Events(t.Context(), "sbx_a", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	events := journaled(t, s, "sbx_a")
 	if len(events) != 3 || events[0].Type != controller.MutationDeleted {
 		t.Errorf("the journal reads %+v", events)
 	}
@@ -321,9 +329,6 @@ func TestBridgeReportsAStoreFailure(t *testing.T) {
 	if err := c.Save(map[string]v1.Sandbox{"sbx_a": obj}); err == nil {
 		t.Error("a save to a closed store was reported as done")
 	}
-	if _, err := c.Events(t.Context(), "sbx_a", 10); err == nil {
-		t.Error("a journal read from a closed store was reported as done")
-	}
 	if _, err := c.Acquire(t.Context(), controller.ReaperLease, controller.LeaseTTL); err == nil {
 		t.Error("a lease on a closed store was reported as taken")
 	}
@@ -333,7 +338,7 @@ func TestBridgeReportsAStoreFailure(t *testing.T) {
 // the parent's decrement are one transaction, and exhaustion writes none of
 // the three.
 func TestBridgeSpawnDebitsWithTheChild(t *testing.T) {
-	c, _ := bound(t)
+	c, s := bound(t)
 	ctx := t.Context()
 	const parent = "sbx_parent"
 
@@ -344,13 +349,12 @@ func TestBridgeSpawnDebitsWithTheChild(t *testing.T) {
 	if used, err := c.SpawnsUsed(ctx, parent); err != nil || used != 1 {
 		t.Fatalf("used = %d (%v), want 1", used, err)
 	}
-	events, err := c.Events(ctx, "sbx_one", 10)
-	if err != nil || len(events) != 1 {
-		t.Fatalf("the spawn journaled %d records (%v), want one", len(events), err)
+	if events := journaled(t, s, "sbx_one"); len(events) != 1 {
+		t.Fatalf("the spawn journaled %d records, want one", len(events))
 	}
 
 	second := sandbox("sbx_two", "two", driver.Pending)
-	err = c.WriteSpawn(ctx, second, controller.MutationCreated, parent, 1)
+	err := c.WriteSpawn(ctx, second, controller.MutationCreated, parent, 1)
 	if !errors.Is(err, controller.ErrBudgetExhausted) {
 		t.Fatalf("the second spawn answered %v, want the controller's sentinel", err)
 	}
@@ -361,8 +365,8 @@ func TestBridgeSpawnDebitsWithTheChild(t *testing.T) {
 	if _, held := objects["sbx_two"]; held {
 		t.Fatal("the refused spawn wrote the child's row")
 	}
-	if events, err = c.Events(ctx, "sbx_two", 10); err != nil || len(events) != 0 {
-		t.Fatalf("the refused spawn journaled %d records (%v)", len(events), err)
+	if events := journaled(t, s, "sbx_two"); len(events) != 0 {
+		t.Fatalf("the refused spawn journaled %d records", len(events))
 	}
 
 	// The credit returns the unit and the next spawn takes it.
@@ -384,7 +388,7 @@ func TestBridgeSpawnDebitsWithTheChild(t *testing.T) {
 // and names the child, which no field of the parent carries, so it is
 // journaled without a desired write.
 func TestBridgeWritesARecordWithItsOwnData(t *testing.T) {
-	c, _ := bound(t)
+	c, s := bound(t)
 	ctx := t.Context()
 	parent := sandbox("sbx_parent", "planner", driver.Pending)
 	if err := c.Write(ctx, parent, controller.MutationCreated); err != nil {
@@ -394,10 +398,7 @@ func TestBridgeWritesARecordWithItsOwnData(t *testing.T) {
 	if err := c.WriteRecord(ctx, parent, controller.MutationSpawned, data); err != nil {
 		t.Fatalf("journaling the spawn: %v", err)
 	}
-	events, err := c.Events(ctx, "sbx_parent", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	events := journaled(t, s, "sbx_parent")
 	if len(events) != 2 {
 		t.Fatalf("the parent has %d records, want the create and the spawn", len(events))
 	}
@@ -416,7 +417,7 @@ func TestBridgeWritesARecordWithItsOwnData(t *testing.T) {
 	}
 	// A record whose type the vocabulary does not know is refused rather
 	// than journaled under a type no sink reads.
-	if err = c.WriteRecord(ctx, v1.Sandbox{}, controller.MutationSpawned, data); err == nil {
+	if err := c.WriteRecord(ctx, v1.Sandbox{}, controller.MutationSpawned, data); err == nil {
 		t.Fatal("a record about no object was journaled")
 	}
 }
@@ -454,10 +455,7 @@ func TestBridgeWritesASizeWithItsRecord(t *testing.T) {
 	if got.Status.Usage == nil || got.Status.Usage.Memory != 240<<20 || !got.Status.Usage.ReadAt.Equal(read) {
 		t.Fatalf("read back the usage %+v", got.Status.Usage)
 	}
-	events, err := c.Events(ctx, "sbx_sized", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	events := journaled(t, s, "sbx_sized")
 	if len(events) != 2 || events[0].Type != controller.MutationResized {
 		t.Fatalf("the journal holds %d records, newest %q, want the create and then the resize", len(events), events[0].Type)
 	}
@@ -473,7 +471,7 @@ func TestBridgeWritesASizeWithItsRecord(t *testing.T) {
 	if err := stale.WriteData(ctx, obj, controller.MutationResized, data); !errors.Is(err, store.ErrVersionConflict) {
 		t.Fatalf("a write of a row the replica never read: %v", err)
 	}
-	if after, _ := c.Events(ctx, "sbx_sized", 10); len(after) != 2 {
+	if after := journaled(t, s, "sbx_sized"); len(after) != 2 {
 		t.Fatalf("a refused write left %d records, want the 2 there were", len(after))
 	}
 	// The at-ceiling record carries its own payload the same way.
@@ -482,10 +480,7 @@ func TestBridgeWritesASizeWithItsRecord(t *testing.T) {
 	if err := c.WriteData(ctx, obj, controller.MutationAtCeiling, ceiling); err != nil {
 		t.Fatal(err)
 	}
-	events, err = c.Events(ctx, "sbx_sized", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	events = journaled(t, s, "sbx_sized")
 	if events[0].Type != controller.MutationAtCeiling || !bytes.Contains(events[0].Payload, []byte(`"used":4194304000`)) || !bytes.Contains(events[0].Payload, []byte(`"max":"4Gi"`)) {
 		t.Fatalf("the at-ceiling record is %q carrying %s", events[0].Type, events[0].Payload)
 	}

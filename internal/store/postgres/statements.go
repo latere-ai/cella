@@ -55,7 +55,7 @@ const (
 	objectLiveName   = "objects_live_name"
 )
 
-const objectColumns = `id, kind, owner, name, environment, phase, labels, data, status, last_applied, version, created_at, updated_at, sealed_key, sealed`
+const objectColumns = `id, kind, owner, name, environment, phase, labels, data, status, version, created_at, updated_at, sealed_key, sealed`
 
 // desired is the objects table. A sandbox row's environment values and gateway
 // credential are sealed under env on the way in and opened on the way out
@@ -113,7 +113,7 @@ func (x desired) Put(ctx context.Context, obj store.Object, ifVersion int64) (in
 const insteadOfDeleted = `
 			on conflict (id) do update set owner = excluded.owner, name = excluded.name, environment = excluded.environment,
 				phase = excluded.phase, labels = excluded.labels, data = excluded.data, status = excluded.status,
-				sealed_key = excluded.sealed_key, sealed = excluded.sealed, last_applied = null,
+				sealed_key = excluded.sealed_key, sealed = excluded.sealed,
 				version = objects.version + 1, created_at = now(), updated_at = now(), deleted_at = null
 			where objects.kind = '` + store.KindEnvironment + `' and excluded.kind = objects.kind and objects.deleted_at is not null`
 
@@ -152,12 +152,6 @@ func (x desired) whyNoRow(ctx context.Context, kind, id string, ifVersion int64)
 
 func (x desired) Get(ctx context.Context, kind, id string) (store.Object, error) {
 	row := x.q.QueryRow(ctx, `select `+objectColumns+` from objects where id = $1 and kind = $2 and deleted_at is null`, id, kind)
-	return x.scan(row)
-}
-
-func (x desired) ByName(ctx context.Context, kind, owner, name string) (store.Object, error) {
-	row := x.q.QueryRow(ctx, `select `+objectColumns+` from objects
-		where kind = $1 and owner = $2 and name = $3 and deleted_at is null`, kind, owner, name)
 	return x.scan(row)
 }
 
@@ -215,16 +209,6 @@ func (x desired) Delete(ctx context.Context, kind, id string) error {
 // rowState is the state of an object's row as RowTable names it, derived from
 // the column the delete sets.
 const rowState = `(case when deleted_at is null then 'live' else 'deleted' end)`
-
-func (x desired) Count(ctx context.Context, kind, owner string) (int, error) {
-	var n int
-	err := x.q.QueryRow(ctx, `select count(*) from objects
-		where kind = $1 and owner = $2 and deleted_at is null and phase <> $3`, kind, owner, store.PhaseDeleting).Scan(&n)
-	if err != nil {
-		return 0, fmt.Errorf("store: counting the owner's objects: %w", err)
-	}
-	return n, nil
-}
 
 func (x desired) PutStatus(ctx context.Context, kind, id, phase string, sources []string, status []byte) error {
 	if kind == store.KindSandbox && x.env.Ready() {
@@ -288,29 +272,6 @@ func (x desired) putSandboxStatus(ctx context.Context, id, phase string, sources
 	}
 	if tag.RowsAffected() == 0 {
 		return x.whyNoStatus(ctx, store.KindSandbox, id)
-	}
-	return nil
-}
-
-func (x desired) LastApplied(ctx context.Context, id string) ([]byte, error) {
-	var applied []byte
-	err := x.q.QueryRow(ctx, `select last_applied from objects where id = $1`, id).Scan(&applied)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, store.ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("store: reading the last applied state: %w", err)
-	}
-	return applied, nil
-}
-
-func (x desired) SetLastApplied(ctx context.Context, id string, data []byte) error {
-	tag, err := x.q.Exec(ctx, `update objects set last_applied = $2, updated_at = now() where id = $1`, id, jsonText(data))
-	if err != nil {
-		return fmt.Errorf("store: writing the last applied state: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return store.ErrNotFound
 	}
 	return nil
 }
@@ -768,7 +729,7 @@ func (x desired) scan(row pgx.Row) (store.Object, error) {
 		wrapped, sealed []byte
 	)
 	err := row.Scan(&obj.ID, &obj.Kind, &obj.Owner, &obj.Name, &obj.Environment, &obj.Phase,
-		&obj.Labels, &obj.Data, &obj.Status, &obj.LastApplied, &obj.Version, &obj.CreatedAt, &obj.UpdatedAt,
+		&obj.Labels, &obj.Data, &obj.Status, &obj.Version, &obj.CreatedAt, &obj.UpdatedAt,
 		&wrapped, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.Object{}, store.ErrNotFound

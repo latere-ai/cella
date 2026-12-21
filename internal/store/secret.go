@@ -198,19 +198,6 @@ func (c *Controlled) OpenValue(ctx context.Context, secretID string) ([]byte, in
 	return plaintext, version, err
 }
 
-// Rewrap moves every wrapped data key from one key to the next and reports
-// how many rows moved. It is the key rotation of design 010: no value's
-// ciphertext is read, and the store reads under the new key when it returns.
-func (c *Controlled) Rewrap(ctx context.Context, oldKEK, newKEK []byte) (int, error) {
-	var n int
-	err := c.write(ctx, func(tx Tx) error {
-		var err error
-		n, err = tx.Values().Rewrap(ctx, oldKEK, newKEK)
-		return err
-	})
-	return n, err
-}
-
 // secretRecord is the journal row for one act on a Secret: design 009's
 // record, built where the row and the state it explains commit together.
 func (c *Controlled) secretRecord(ctx context.Context, mutation string, obj v1.Secret) (Event, error) {

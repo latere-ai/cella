@@ -32,7 +32,7 @@ func environment(name string) v1.Environment {
 // through design 010's store with the row version an If-Match is compared
 // against, and a write at a version the row has moved past is refused.
 func TestBridgeWritesTheEnvironmentKind(t *testing.T) {
-	c, _ := bound(t)
+	c, s := bound(t)
 	ctx := t.Context()
 	obj := environment("eu-gpu")
 
@@ -74,11 +74,7 @@ func TestBridgeWritesTheEnvironmentKind(t *testing.T) {
 	}
 
 	// Every act is journaled in the transaction that wrote it.
-	records, err := c.Events(ctx, "eu-gpu", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 2 {
+	if records := journaled(t, s, "eu-gpu"); len(records) != 2 {
 		t.Errorf("the two writes journaled %d records", len(records))
 	}
 }
@@ -87,7 +83,7 @@ func TestBridgeWritesTheEnvironmentKind(t *testing.T) {
 // status and not the object or its version, and records a transition only
 // where design 009 names a type for it.
 func TestBridgeWritesTheEnvironmentStatus(t *testing.T) {
-	c, _ := bound(t)
+	c, s := bound(t)
 	ctx := t.Context()
 	obj := environment("eu-gpu")
 	version, err := c.WriteEnvironment(ctx, obj, 0, controller.MutationEnvironmentCreated)
@@ -101,11 +97,7 @@ func TestBridgeWritesTheEnvironmentStatus(t *testing.T) {
 	if err = c.WriteEnvironmentStatus(ctx, obj, ""); err != nil {
 		t.Fatalf("the status write failed: %v", err)
 	}
-	records, err := c.Events(ctx, "eu-gpu", 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 1 {
+	if records := journaled(t, s, "eu-gpu"); len(records) != 1 {
 		t.Errorf("a status write with no transition journaled %d records", len(records))
 	}
 
@@ -114,10 +106,7 @@ func TestBridgeWritesTheEnvironmentStatus(t *testing.T) {
 	if err = c.WriteEnvironmentStatus(ctx, obj, controller.MutationEnvironmentRegistered); err != nil {
 		t.Fatalf("the transition was not written: %v", err)
 	}
-	if records, err = c.Events(ctx, "eu-gpu", 10); err != nil {
-		t.Fatal(err)
-	}
-	if len(records) != 2 {
+	if records := journaled(t, s, "eu-gpu"); len(records) != 2 {
 		t.Errorf("the transition journaled %d records", len(records))
 	}
 	held, err := c.LoadEnvironments()

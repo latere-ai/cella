@@ -25,10 +25,6 @@ const (
 	KindVolume      = "Volume"
 )
 
-// PhaseDeleting is the one phase the count ceiling of design 007 excludes: a
-// sandbox on its way out has already freed the seat it held.
-const PhaseDeleting = "Deleting"
-
 // The errors every adapter reports for the same condition, so a caller reads
 // one error whichever store it opened.
 var (
@@ -133,13 +129,10 @@ type Object struct {
 	// Data is the resolved object as JSON, without its status.
 	Data []byte
 	// Status is what the controller writes beside the object.
-	Status []byte
-	// LastApplied is the desired state the controller last applied, the left
-	// side of design 005's update diff.
-	LastApplied []byte
-	Version     int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	Status    []byte
+	Version   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// DeletedAt is zero while the row is live. A deleted row keeps its id and
 	// frees its name.
 	DeletedAt time.Time
@@ -202,25 +195,16 @@ type Desired interface {
 	Put(ctx context.Context, obj Object, ifVersion int64) (int64, error)
 	// Get reads one live object by id.
 	Get(ctx context.Context, kind, id string) (Object, error)
-	// ByName reads one live object by the name its owner gave it.
-	ByName(ctx context.Context, kind, owner, name string) (Object, error)
 	// List reads live objects of one kind, ordered by id, one page at a time.
 	List(ctx context.Context, kind string, f Filter, p Page) ([]Object, string, error)
 	// Delete marks the row deleted, which frees its name and keeps its id.
 	Delete(ctx context.Context, kind, id string) error
-	// Count is the count ceiling's query of design 007: the owner's live
-	// objects, excluding phase Deleting.
-	Count(ctx context.Context, kind, owner string) (int, error)
 	// PutStatus writes the controller's status without touching the object
 	// or its version. A non-empty phase is the phase the status carries, and
 	// is written to the row's phase column with it; sources are the phases
 	// the row may hold for the write to land, as on Object, and a row in
 	// another is left as it is and the write is ErrIllegalTransition.
 	PutStatus(ctx context.Context, kind, id, phase string, sources []string, status []byte) error
-	// LastApplied reads the desired state the controller last applied.
-	LastApplied(ctx context.Context, id string) ([]byte, error)
-	// SetLastApplied records the desired state the controller just applied.
-	SetLastApplied(ctx context.Context, id string, data []byte) error
 }
 
 // Event is one journal row: what happened to one object, in the order it

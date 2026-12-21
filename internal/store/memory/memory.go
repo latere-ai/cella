@@ -199,7 +199,6 @@ func cloneObject(o store.Object) store.Object {
 	o.Labels = maps.Clone(o.Labels)
 	o.Data = slices.Clone(o.Data)
 	o.Status = slices.Clone(o.Status)
-	o.LastApplied = slices.Clone(o.LastApplied)
 	return o
 }
 
@@ -263,7 +262,6 @@ func (x desired) Put(ctx context.Context, obj store.Object, ifVersion int64) (in
 	row.Sources = nil
 	if held {
 		row.CreatedAt = current.CreatedAt
-		row.LastApplied = slices.Clone(current.LastApplied)
 	} else {
 		row.CreatedAt = now
 	}
@@ -280,18 +278,6 @@ func (x desired) Get(ctx context.Context, kind, id string) (store.Object, error)
 		return store.Object{}, store.ErrNotFound
 	}
 	return cloneObject(row), nil
-}
-
-func (x desired) ByName(ctx context.Context, kind, owner, name string) (store.Object, error) {
-	if err := ctx.Err(); err != nil {
-		return store.Object{}, err
-	}
-	for _, row := range x.d.objects {
-		if row.Kind == kind && row.Owner == owner && row.Name == name && row.DeletedAt.IsZero() {
-			return cloneObject(row), nil
-		}
-	}
-	return store.Object{}, store.ErrNotFound
 }
 
 func (x desired) List(ctx context.Context, kind string, f store.Filter, p store.Page) ([]store.Object, string, error) {
@@ -336,19 +322,6 @@ func rowState(row store.Object) store.RowState {
 	return store.RowDeleted
 }
 
-func (x desired) Count(ctx context.Context, kind, owner string) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	n := 0
-	for _, row := range x.d.objects {
-		if row.Kind == kind && row.Owner == owner && row.DeletedAt.IsZero() && row.Phase != store.PhaseDeleting {
-			n++
-		}
-	}
-	return n, nil
-}
-
 func (x desired) PutStatus(ctx context.Context, kind, id, phase string, sources []string, status []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -364,31 +337,6 @@ func (x desired) PutStatus(ctx context.Context, kind, id, phase string, sources 
 		row.Phase = phase
 	}
 	row.Status = slices.Clone(status)
-	row.UpdatedAt = time.Now().UTC()
-	x.d.objects[id] = row
-	return nil
-}
-
-func (x desired) LastApplied(ctx context.Context, id string) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	row, held := x.d.objects[id]
-	if !held {
-		return nil, store.ErrNotFound
-	}
-	return slices.Clone(row.LastApplied), nil
-}
-
-func (x desired) SetLastApplied(ctx context.Context, id string, data []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	row, held := x.d.objects[id]
-	if !held {
-		return store.ErrNotFound
-	}
-	row.LastApplied = slices.Clone(data)
 	row.UpdatedAt = time.Now().UTC()
 	x.d.objects[id] = row
 	return nil

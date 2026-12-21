@@ -204,19 +204,13 @@ func (stubDesired) Put(context.Context, store.Object, int64) (int64, error) { re
 func (stubDesired) Get(context.Context, string, string) (store.Object, error) {
 	return store.Object{}, nil
 }
-func (stubDesired) ByName(context.Context, string, string, string) (store.Object, error) {
-	return store.Object{}, nil
-}
 func (stubDesired) List(context.Context, string, store.Filter, store.Page) ([]store.Object, string, error) {
 	return nil, "", nil
 }
-func (stubDesired) Delete(context.Context, string, string) error       { return nil }
-func (stubDesired) Count(context.Context, string, string) (int, error) { return 0, nil }
+func (stubDesired) Delete(context.Context, string, string) error { return nil }
 func (stubDesired) PutStatus(context.Context, string, string, string, []string, []byte) error {
 	return nil
 }
-func (stubDesired) LastApplied(context.Context, string) ([]byte, error)  { return []byte(`{}`), nil }
-func (stubDesired) SetLastApplied(context.Context, string, []byte) error { return nil }
 
 type stubJournal struct{}
 
