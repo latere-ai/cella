@@ -133,3 +133,43 @@ func TestTheDenyTableHoldsByWhatAPathIs(t *testing.T) {
 		t.Errorf("the export holds %v, want the folder and notes.txt", names)
 	}
 }
+
+// TestAFolderAboveADeniedPathStays: a folder that holds a denied path is
+// neither moved nor removed, through a link to its parent either, and a
+// folder does not move to where the deny table would name something in it.
+// The folders beside it move and go as before.
+func TestAFolderAboveADeniedPathStays(t *testing.T) {
+	shim(t)
+	h := newHost(t)
+	conf := filepath.Join(h.home, "conf")
+	secret := credential(t, filepath.Join(conf, "tools", "vault"))
+	credential(t, filepath.Join(conf, "other", "vault"))
+	credential(t, filepath.Join(conf, "plain"))
+	if err := os.Symlink(".", filepath.Join(conf, "here")); err != nil {
+		t.Fatal(err)
+	}
+	d := h.open(t, Options{Deny: []string{"~/conf/tools/vault", "~/conf/later/vault"}, Grants: []Grant{{Path: conf, Write: true}}, Lookup: os.LookupEnv})
+	const id = "sbx_above"
+	sandbox(t, d, driver.CreateSpec{ID: id, Workspace: driver.Workspace{Path: conf, Host: conf}})
+	ctx := t.Context()
+	for _, folder := range []string{"tools", "here/tools"} {
+		if err := d.Move(ctx, id, filepath.Join(conf, folder), filepath.Join(conf, "moved")); !errors.Is(err, driver.ErrInvalid) {
+			t.Errorf("moving %s answered %v", folder, err)
+		}
+		if err := d.Remove(ctx, id, filepath.Join(conf, folder)); !errors.Is(err, driver.ErrInvalid) {
+			t.Errorf("removing %s answered %v", folder, err)
+		}
+	}
+	if err := d.Move(ctx, id, filepath.Join(conf, "other"), filepath.Join(conf, "later")); !errors.Is(err, driver.ErrInvalid) {
+		t.Errorf("moving a folder onto a denied path's parent answered %v", err)
+	}
+	if body, err := os.ReadFile(secret); err != nil || string(body) != "withheld" {
+		t.Errorf("the denied file reads %q, %v", body, err)
+	}
+	if err := d.Move(ctx, id, filepath.Join(conf, "other"), filepath.Join(conf, "elsewhere")); err != nil {
+		t.Errorf("moving a folder that holds nothing denied: %v", err)
+	}
+	if err := d.Remove(ctx, id, filepath.Join(conf, "plain")); err != nil {
+		t.Errorf("removing a folder that holds nothing denied: %v", err)
+	}
+}

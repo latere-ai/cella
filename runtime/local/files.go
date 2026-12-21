@@ -310,9 +310,9 @@ func (d *Driver) Mkdir(ctx context.Context, id, p string) error {
 
 // Remove deletes a file or a directory tree. A path that names nothing is not
 // an error. The workspace itself is never removed, which keeps a host folder
-// where it is.
+// where it is, and neither is a folder above a denied path.
 func (d *Driver) Remove(ctx context.Context, id, p string) error {
-	root, _, rel, err := d.entry(ctx, id, p, replaceName, true)
+	root, a, rel, err := d.entry(ctx, id, p, replaceName, true)
 	if err != nil {
 		return err
 	}
@@ -320,11 +320,16 @@ func (d *Driver) Remove(ctx context.Context, id, p string) error {
 	if rel == "." {
 		return fmt.Errorf("%w: the workspace itself is not removable", driver.ErrInvalid)
 	}
+	if tree := filepath.Join(a.host, filepath.FromSlash(rel)); d.carriesDenied(tree, tree) {
+		return fmt.Errorf("%w: %s holds a path on the deny table", driver.ErrInvalid, p)
+	}
 	return fileError(root.RemoveAll(rel))
 }
 
 // Move renames from onto the exact path to, within one area. A destination
-// that is an existing directory is refused rather than nesting the source.
+// that is an existing directory is refused rather than nesting the source,
+// and so is a folder above a denied path, which stays where the deny table
+// names it.
 func (d *Driver) Move(ctx context.Context, id, from, to string) error {
 	root, a, source, err := d.entry(ctx, id, from, replaceName, true)
 	if err != nil {
@@ -352,6 +357,10 @@ func (d *Driver) Move(ctx context.Context, id, from, to string) error {
 	}
 	if _, err := root.Lstat(source); err != nil {
 		return fileError(err)
+	}
+	tree, place := filepath.Join(a.host, filepath.FromSlash(source)), filepath.Join(a.host, filepath.FromSlash(destination))
+	if d.carriesDenied(tree, tree) || d.carriesDenied(tree, place) {
+		return fmt.Errorf("%w: %s holds a path on the deny table, here or at %s", driver.ErrInvalid, from, to)
 	}
 	if info, err := root.Stat(destination); err == nil && info.IsDir() {
 		return fmt.Errorf("%w: %s is a directory, and a move never nests the source inside one", driver.ErrInvalid, to)

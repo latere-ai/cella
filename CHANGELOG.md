@@ -12,6 +12,9 @@ refused before it is pushed.
   name is written.** The local runtime compares a path with the deny table,
   your home directory and the system directories by what it is on disk, and
   on macOS without regard to letter case.
+- **The file routes no longer move or remove a folder that holds a denied
+  path.** The local runtime refuses both, so the denied path stays where the
+  deny table names it.
 
 ## v0.26.1 - 2026-12-12
 

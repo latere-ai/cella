@@ -311,6 +311,31 @@ func (d *Driver) denied(p string) bool {
 	}
 }
 
+// carriesDenied reports whether the tree at source holds something the deny
+// table would name once that tree is at place: a rename of a folder above a
+// denied path takes it out of the table's reach, one onto such a folder's
+// name puts something of the sandbox's there, and a removal takes it along.
+func (d *Driver) carriesDenied(source, place string) bool {
+	at, err := os.Lstat(place)
+	for _, entry := range d.deny {
+		for above := filepath.Dir(entry); above != filepath.Dir(above); above = filepath.Dir(above) {
+			same := d.spelled(above) == d.spelled(place)
+			if !same && err == nil {
+				info, aboveErr := os.Lstat(above)
+				same = aboveErr == nil && os.SameFile(info, at)
+			}
+			if !same {
+				continue
+			}
+			if _, inside := os.Lstat(filepath.Join(source, strings.TrimPrefix(entry, above))); inside == nil {
+				return true
+			}
+			break
+		}
+	}
+	return false
+}
+
 // deniedName is the deny table read by name alone, which also holds for an
 // entry that does not exist yet.
 func (d *Driver) deniedName(p string) bool {
