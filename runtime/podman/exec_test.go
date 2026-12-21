@@ -205,6 +205,58 @@ func TestExecTimeoutCancelAndClose(t *testing.T) {
 	})
 }
 
+// TestASilentCommandOverAConnectionEnds: a command with a stdin, and one with
+// a terminal, that says nothing ends with its timeout, its request's context
+// and Close, as one without either does, and leaves nothing running.
+func TestASilentCommandOverAConnectionEnds(t *testing.T) {
+	f := newFake(t)
+	f.run = func([]string, []string, string) fakeExecResult { return fakeExecResult{block: true} }
+	d := f.driver(t)
+	create(t, d, driver.CreateSpec{ID: "sbx_a"})
+	for _, shape := range []struct {
+		name string
+		tty  bool
+	}{{"stdin", false}, {"terminal", true}} {
+		for _, ending := range []struct {
+			name    string
+			timeout time.Duration
+			end     func(cancel context.CancelFunc, e driver.Exec)
+			want    error
+		}{
+			{"timeout", 50 * time.Millisecond, func(context.CancelFunc, driver.Exec) {}, context.DeadlineExceeded},
+			{"cancel", 0, func(cancel context.CancelFunc, _ driver.Exec) { cancel() }, context.Canceled},
+			{"close", 0, func(_ context.CancelFunc, e driver.Exec) { _ = e.Close() }, context.Canceled},
+		} {
+			t.Run(shape.name+"/"+ending.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				stdin, typing := io.Pipe()
+				defer func() { _ = typing.Close() }()
+				e, err := d.Exec(ctx, "sbx_a", driver.ExecRequest{Command: []string{"sleep"}, Stdin: stdin, TTY: shape.tty, Timeout: ending.timeout})
+				if err != nil {
+					t.Fatal(err)
+				}
+				go func() { _, _ = io.Copy(io.Discard, e.Stdout()) }()
+				// One byte that reached the engine says the connection is
+				// open and the driver is reading it.
+				if _, err = io.WriteString(typing, "x"); err != nil {
+					t.Fatal(err)
+				}
+				sessions := f.sessions()
+				for f.typedInto(sessions[len(sessions)-1]) == "" && ctx.Err() == nil && ending.timeout == 0 {
+					time.Sleep(time.Millisecond)
+				}
+				ending.end(cancel, e)
+				bounded, stop := context.WithTimeoutCause(t.Context(), 5*time.Second, errors.New("the command was still waited on"))
+				defer stop()
+				if _, err := e.Wait(bounded); !errors.Is(err, ending.want) || bounded.Err() != nil {
+					t.Fatalf("Wait = %v, want %v; %v", err, ending.want, context.Cause(bounded))
+				}
+			})
+		}
+	}
+}
+
 func TestDemuxSplitsAndRefusesATruncatedFrame(t *testing.T) {
 	var out, errOut bytes.Buffer
 	body := append(frame(1, "one"), frame(2, "two")...)

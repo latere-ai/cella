@@ -143,6 +143,10 @@ func (d *Driver) runExec(ctx context.Context, execID string, e *execution, outW,
 			return
 		}
 		defer func() { _ = conn.Close() }()
+		// The connection reads until the command says something, so the
+		// context ending closes it.
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
 		if req.Stdin != nil {
 			go func() {
 				_, _ = io.Copy(conn, req.Stdin)

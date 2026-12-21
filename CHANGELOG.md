@@ -32,6 +32,9 @@ refused before it is pushed.
   listing as not found.
 - **The screen stream goes on when the capture prints a warning.** The
   picture used to stop, with no error.
+- **On podman a command with a standard input or a terminal ends with its
+  timeout** and when its request ends, as one without either does, though
+  it prints nothing.
 
 ## v0.26.1 - 2026-12-12
 
