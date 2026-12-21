@@ -815,9 +815,7 @@ func (c *Controller) createLocked(ctx context.Context, obj v1.Sandbox, owner str
 	}
 	// The tree position is written before the object is: a child's parent,
 	// root and mesh are what the debit, the boundary and the driver all read.
-	if err := c.spawnStatus(&obj, parent); err != nil {
-		return obj, err
-	}
+	spawnStatus(&obj, parent)
 	// The debit is inside the write, so two spawns racing for one remaining
 	// unit yield one child and one refusal.
 	if err := c.debit(ctx, obj, parent); err != nil {
@@ -846,19 +844,18 @@ func (c *Controller) createLocked(ctx context.Context, obj v1.Sandbox, owner str
 		c.wakeScheduler()
 		return export(obj), nil
 	}
-	return c.adopt(ctx, obj, d, lifecycle, entry)
+	return c.adopt(ctx, obj, d, lifecycle)
 }
 
 // adopt is steps 3 onward of design 005's create order for a create that
 // takes a pool entry, on the request that made it and under the controller's
-// lock: the boundary, the identity, and the adoption. It runs before the
+// lock: the boundary, the identity, and the adoption. obj carries the entry's
+// id, which is what names the entry to the driver. It runs before the
 // answer because an adoption that loses the entry is undone whole and the
 // create is made again under an id of its own, which is only possible before
 // the caller has read the entry's. A spawn never adopts, so there is no
 // parent's unit to credit.
-func (c *Controller) adopt(ctx context.Context, obj v1.Sandbox, d driver.Driver, lifecycle driver.Lifecycle,
-	entry *driver.State,
-) (v1.Sandbox, error) {
+func (c *Controller) adopt(ctx context.Context, obj v1.Sandbox, d driver.Driver, lifecycle driver.Lifecycle) (v1.Sandbox, error) {
 	id, environment, now := obj.Status.ID, obj.Status.Environment, time.Now().UTC()
 	// The undo and the record of what became of the sandbox run to the end
 	// whether or not the caller is still there. A caller that hangs up mid

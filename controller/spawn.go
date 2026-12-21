@@ -84,7 +84,7 @@ func (c *Controller) Spawn(ctx context.Context, obj v1.Sandbox, parent v1.Sandbo
 // spawnStatus is the tree position and budget the controller writes on a new
 // sandbox: its parent and root, the mesh it inherits or the one this create
 // mints, and the two axes its own manifest declared.
-func (c *Controller) spawnStatus(obj *v1.Sandbox, parent *v1.Sandbox) error {
+func spawnStatus(obj *v1.Sandbox, parent *v1.Sandbox) {
 	obj.Status.Spawn = v1.SpawnStatus{
 		Budget: obj.Spec.Mesh.Spawn.Budget,
 		Depth:  obj.Spec.Mesh.Spawn.Depth,
@@ -96,12 +96,11 @@ func (c *Controller) spawnStatus(obj *v1.Sandbox, parent *v1.Sandbox) error {
 		if obj.Spec.Mesh.Enabled {
 			obj.Status.Mesh = newMeshID()
 		}
-		return nil
+		return
 	}
 	obj.Status.Parent = parent.Status.ID
 	obj.Status.Root = parent.Status.Root
 	obj.Status.Mesh = parent.Status.Mesh
-	return nil
 }
 
 // debit records the child against its parent in the transaction that writes

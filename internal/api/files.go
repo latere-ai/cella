@@ -88,10 +88,10 @@ func (h *handler) fileStore(obj v1.Sandbox) (runtime.FileStore, error) {
 // queryPath reads the one path a route takes, held to the sandbox's
 // workspace. A repeated selector is refused rather than answered for one of
 // its values.
-func queryPath(r *http.Request, key string, obj v1.Sandbox) (string, error) {
-	values := r.URL.Query()[key]
+func queryPath(r *http.Request, obj v1.Sandbox) (string, error) {
+	values := r.URL.Query()["path"]
 	if len(values) != 1 {
-		return "", &manifest.Error{Code: "invalid_field", Detail: "exactly one " + key + " is required"}
+		return "", &manifest.Error{Code: "invalid_field", Detail: "exactly one path is required"}
 	}
 	return values[0], workspacePathError(obj, values[0])
 }
@@ -128,7 +128,7 @@ func (h *handler) fileContent(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	path, err := queryPath(r, "path", obj)
+	path, err := queryPath(r, obj)
 	if err != nil {
 		respondError(w, err)
 		return
@@ -157,7 +157,7 @@ func (h *handler) fileStat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	path, err := queryPath(r, "path", obj)
+	path, err := queryPath(r, obj)
 	if err != nil {
 		respondError(w, err)
 		return
@@ -178,7 +178,7 @@ func (h *handler) fileList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	path, err := queryPath(r, "path", obj)
+	path, err := queryPath(r, obj)
 	if err != nil {
 		respondError(w, err)
 		return
@@ -226,7 +226,7 @@ func (h *handler) fileWrite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	path, err := queryPath(r, "path", obj)
+	path, err := queryPath(r, obj)
 	if err != nil {
 		respondError(w, err)
 		return
@@ -271,7 +271,7 @@ func (h *handler) fileRemove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	path, err := queryPath(r, "path", obj)
+	path, err := queryPath(r, obj)
 	if err != nil {
 		respondError(w, err)
 		return

@@ -259,10 +259,7 @@ func (c *Controller) secretViews(ctx context.Context, obj *v1.Sandbox) ([]egress
 		bound  = make([]v1.MountedSecret, 0, len(mounts))
 	)
 	for _, mount := range mounts {
-		record, err := c.bindMount(state.Secrets, mount, obj.Status.Owner)
-		if err != nil {
-			return nil, v1.SecretsStatus{}, nil, err
-		}
+		record := c.bindMount(state.Secrets, mount, obj.Status.Owner)
 		bound = append(bound, record)
 		env[mount.Env] = record.Placeholder
 		status.Mounted = append(status.Mounted, record.Name)
@@ -292,10 +289,10 @@ func (c *Controller) secretViews(ctx context.Context, obj *v1.Sandbox) ([]egress
 // bindMount finds the record of one mount, or makes it. A mount already bound
 // keeps its id and its placeholder; a new one is resolved the way the manifest
 // resolver resolved it, by sec_ id or by a name among the owner's own.
-func (c *Controller) bindMount(held []v1.MountedSecret, mount v1.SecretMount, owner string) (v1.MountedSecret, error) {
+func (c *Controller) bindMount(held []v1.MountedSecret, mount v1.SecretMount, owner string) v1.MountedSecret {
 	for _, record := range held {
 		if boundTo(record, mount) {
-			return record, nil
+			return record
 		}
 	}
 	record := v1.MountedSecret{Name: mount.Name, Env: mount.Env, Placeholder: egress.MintPlaceholder()}
@@ -303,7 +300,7 @@ func (c *Controller) bindMount(held []v1.MountedSecret, mount v1.SecretMount, ow
 		record.ID = id
 		record.Name = c.secretObjects[id].Metadata.Name
 	}
-	return record, nil
+	return record
 }
 
 // boundTo reports whether a record is the binding of one mount: the same

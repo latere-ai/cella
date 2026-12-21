@@ -325,7 +325,7 @@ func (c *Client) Logs(ctx context.Context, ref string, o LogOptions) (io.ReadClo
 	if o.Tail > 0 {
 		q.Set("tail", strconv.Itoa(o.Tail))
 	}
-	body, _, err := c.stream(ctx, http.MethodGet, KindSandbox.item(ref)+"/logs", q, nil, "")
+	body, _, err := c.stream(ctx, KindSandbox.item(ref)+"/logs", q)
 	return body, err
 }
 

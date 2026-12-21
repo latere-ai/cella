@@ -944,9 +944,8 @@ func (c *Controller) sizeOne(ctx context.Context, id string, observed *driver.St
 		return nil
 	}
 	if state.Resize != nil {
-		move, err := c.outstanding(ctx, s, *state)
-		if err != nil || !move {
-			return err
+		if !c.outstanding(ctx, s, *state) {
+			return nil
 		}
 		handed = true
 		c.follow(id, func(ctx context.Context) error {
@@ -1067,7 +1066,7 @@ func (c *Controller) countKills(ctx context.Context, id string, reader driver.Me
 // is given again; and one the node cannot hold moves the sandbox once no
 // session is open in it. A change that raises no memory moves nothing: CPU
 // is compressible, and its limit follows at the next start.
-func (c *Controller) outstanding(ctx context.Context, s sizing, state driver.State) (bool, error) {
+func (c *Controller) outstanding(ctx context.Context, s sizing, state driver.State) bool {
 	id := state.ID
 	if reader, reads := s.driver.(driver.MemoryReader); reads && s.memory {
 		// The baseline is kept current while the raise is outstanding, so
@@ -1076,22 +1075,22 @@ func (c *Controller) outstanding(ctx context.Context, s sizing, state driver.Sta
 	}
 	asked := bytesOf(state.Resize.Resources.Memory)
 	if !s.memory || asked <= bytesOf(state.Resources.Memory) {
-		return false, nil
+		return false
 	}
 	switch state.Resize.Reason {
 	case driver.ResizeInProgress:
-		return false, nil
+		return false
 	case driver.ResizeAtRestart:
 		next := state.Resize.Resources
 		next.Disk = ""
 		if err := s.driver.Update(ctx, id, driver.Change{Resources: &next}); err == nil {
-			return false, nil
+			return false
 		}
 	}
 	if c.sessionsOpen(id) > 0 || c.onHold(id) {
-		return false, nil
+		return false
 	}
-	return true, nil
+	return true
 }
 
 // settle waits for the substrate's verdict on a raise it was just asked for:

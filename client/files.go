@@ -63,7 +63,7 @@ func (c *Client) FileStat(ctx context.Context, ref, path string) (FileEntry, []b
 
 // FileGet opens one file's body. The caller closes it.
 func (c *Client) FileGet(ctx context.Context, ref, path string) (io.ReadCloser, error) {
-	body, _, err := c.stream(ctx, http.MethodGet, filesPath(ref, "/content"), url.Values{"path": []string{path}}, nil, "")
+	body, _, err := c.stream(ctx, filesPath(ref, "/content"), url.Values{"path": []string{path}})
 	return body, err
 }
 
@@ -126,7 +126,7 @@ func (c *Client) ExportTar(ctx context.Context, ref string, paths []string) (*Ta
 	for _, p := range paths {
 		q.Add("path", p)
 	}
-	body, trailer, err := c.stream(ctx, http.MethodGet, filesPath(ref, ""), q, nil, "")
+	body, trailer, err := c.stream(ctx, filesPath(ref, ""), q)
 	if err != nil {
 		return nil, err
 	}

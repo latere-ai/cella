@@ -274,17 +274,14 @@ func (c *Client) accepting(ctx context.Context, path string, query url.Values, a
 	return io.ReadAll(resp.Body)
 }
 
-// stream is a call whose answer the caller reads: the body is returned open
+// stream is a GET whose answer the caller reads: the body is returned open
 // for the caller to close, with the trailer that says a transfer which had
 // already begun failed. Design 008 puts that failure in a trailer because a
 // status can no longer carry it.
-func (c *Client) stream(ctx context.Context, method, path string, query url.Values, body io.Reader, contentType string) (io.ReadCloser, http.Header, error) {
-	req, err := c.request(ctx, method, path, query, body)
+func (c *Client) stream(ctx context.Context, path string, query url.Values) (io.ReadCloser, http.Header, error) {
+	req, err := c.request(ctx, http.MethodGet, path, query, nil)
 	if err != nil {
 		return nil, nil, err
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
 	}
 	resp, err := c.do(req)
 	if err != nil {

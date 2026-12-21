@@ -155,7 +155,7 @@ func (c *Client) FollowEvents(ctx context.Context, o FollowOptions) (*EventStrea
 	if o.Cursor != "" {
 		q.Set("cursor", o.Cursor)
 	}
-	body, _, err := c.stream(ctx, http.MethodGet, eventsPath, q, nil, "")
+	body, _, err := c.stream(ctx, eventsPath, q)
 	if err != nil {
 		return nil, err
 	}
