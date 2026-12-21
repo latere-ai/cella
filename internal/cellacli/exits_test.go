@@ -255,6 +255,29 @@ func TestTheExitsThatAreNotARefusal(t *testing.T) {
 		}
 	})
 
+	t.Run("a flag's value before the command is 2 and is not repeated", func(t *testing.T) {
+		for _, args := range [][]string{
+			{"--token", "example-value", "get", "sandbox"},
+			{"--json", "-token", "example-value", "get", "sandbox"},
+			{"--image", "example-value", "apply"},
+			{"--token", "-example-value", "example-value", "get"},
+		} {
+			got := runWith(t, cellacli.Env{Args: args, Getenv: environment(nil)})
+			if got.code != 2 || !strings.Contains(got.stderr, "follows the command") {
+				t.Errorf("`cella %s` exited %d and wrote %q", strings.Join(args, " "), got.code, got.stderr)
+			}
+			if strings.Contains(got.stdout+got.stderr, "example-value") {
+				t.Errorf("`cella %s` repeats the value: %q", strings.Join(args, " "), got.stdout+got.stderr)
+			}
+		}
+		for _, args := range [][]string{{"gett"}, {"--json", "gett"}, {"--url=http://127.0.0.1:1", "gett"}} {
+			got := runWith(t, cellacli.Env{Args: args, Getenv: environment(nil)})
+			if got.code != 2 || !strings.Contains(got.stderr, `unknown command "gett"`) {
+				t.Errorf("`cella %s` exited %d and wrote %q", strings.Join(args, " "), got.code, got.stderr)
+			}
+		}
+	})
+
 	t.Run("help is asked for and answered on stdout", func(t *testing.T) {
 		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}} {
 			got := runWith(t, cellacli.Env{Args: args, Getenv: environment(nil)})

@@ -91,12 +91,16 @@ func Run(ctx context.Context, e Env) int {
 		_, _ = fmt.Fprint(e.Stdout, usage)
 		return 0
 	}
+	c := &invocation{Env: e, name: name}
 	run, ok := commands[name]
 	if !ok {
+		if c.flagValue() {
+			_, _ = fmt.Fprintln(e.Stderr, "cella: a flag that takes a value follows the command, as in `cella get sandbox --url <address>`; `cella help` lists the commands")
+			return 2
+		}
 		_, _ = fmt.Fprintf(e.Stderr, "cella: unknown command %q; `cella help` lists them\n", name)
 		return 2
 	}
-	c := &invocation{Env: e, name: name}
 	err := run(ctx, c, rest)
 	return c.report(err)
 }
@@ -119,6 +123,22 @@ func subcommand(args []string) (string, []string) {
 		return "help", nil
 	}
 	return "", args
+}
+
+// flagValue reports whether the argument read as the command's name stands
+// after a flag that is not known to take no value: it may be that flag's
+// value, a token among them, and is not repeated.
+func (c *invocation) flagValue() bool {
+	i := slices.Index(c.Args, c.name)
+	if i < 1 || strings.Contains(c.Args[i-1], "=") {
+		return false
+	}
+	f := c.flags("").Lookup(strings.TrimLeft(c.Args[i-1], "-"))
+	if f == nil {
+		return true
+	}
+	b, ok := f.Value.(interface{ IsBoolFlag() bool })
+	return !ok || !b.IsBoolFlag()
 }
 
 // invocation is one command's run: its name, the streams, and the flags every
@@ -144,8 +164,9 @@ type invocation struct {
 	started bool
 }
 
-// flags builds the command's flag set with the shared flags on it, so
-// `cella get --json` and `cella --json get` are the same call.
+// flags builds the command's flag set with the shared flags on it. One that
+// takes no value, or is written --flag=value, may stand before the command as
+// well: `cella get --json` and `cella --json get` are the same call.
 func (c *invocation) flags(usageLine string) *flag.FlagSet {
 	fs := flag.NewFlagSet("cella "+c.name, flag.ContinueOnError)
 	fs.SetOutput(c.Stderr)

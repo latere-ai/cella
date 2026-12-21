@@ -96,6 +96,9 @@ refused before it is pushed.
 - **`cella cp` copies a folder that holds symbolic links.** The links
   themselves are left out, since a sandbox takes none, and each is named on
   standard error.
+- **`cella` never repeats a flag's value it read as a command.** With
+  `--token <token>` or `--url <address>` before the command, it says that a
+  flag with a value follows the command.
 
 ## v0.26.1 - 2026-12-12
 
