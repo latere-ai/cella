@@ -44,8 +44,8 @@ type request struct {
 	Action string `json:"action"`
 	// Existing is the current object on an update and null on a create.
 	Existing jsontext.Value `json:"existing"`
-	// Parent is the spawning sandbox where this apply is a spawn. It is
-	// null until the spawn of spec 022 exists.
+	// Parent is where the spawning sandbox of a spawn goes. It is always
+	// null: the request this envelope is made from carries no parent.
 	Parent jsontext.Value `json:"parent"`
 	// Environment is the environment the manifest names, as the summary
 	// spec 007 states rather than the whole object.

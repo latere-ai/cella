@@ -13,9 +13,8 @@ import (
 // here and not in latere.ai/x/cella/authorizer because they are what
 // cellad sends rather than what an endpoint must import: the vocabulary
 // package publishes the action and its kind, which is what an endpoint
-// decides from, and the fields of an object are the manifest types of
-// spec 003 once those exist. An endpoint reads a field off the flat
-// object either way, resource.owner and not resource.fields.owner.
+// decides from. An endpoint reads a field off the flat object,
+// resource.owner and not resource.fields.owner.
 //
 // A field the control plane does not know yet is absent rather than
 // empty, so an authorizer that reads one can tell "no parent" from "a

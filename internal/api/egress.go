@@ -561,15 +561,15 @@ func writeFrame(conn *websocket.Conn, f egress.Frame) bool {
 	return conn.WriteMessage(websocket.TextMessage, message) == nil
 }
 
-// egressStreamPath matches the one route an environment key reaches,
-// GET /v1/environments/{id}/egress, and answers the environment it names. It
-// is matched before the mux, because every route on the mux decides on a
-// subject and an environment key names none.
 // EgressStreamRoute is the route label and span name of the gateway's sync
 // stream. It is written as a pattern because the endpoint is matched by hand
 // before the mux, and design 017's route label is a template.
 const EgressStreamRoute = "GET /v1/environments/{id}/egress"
 
+// egressStreamPath matches the gateway's sync stream,
+// GET /v1/environments/{id}/egress, and answers the environment it names. It
+// is matched before the mux, because every route on the mux decides on a
+// subject and an environment key names none.
 func egressStreamPath(r *http.Request) (string, bool) {
 	if r.Method != http.MethodGet {
 		return "", false

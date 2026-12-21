@@ -61,14 +61,13 @@ type Object struct {
 	Labels map[string]string `json:"labels,omitempty"`
 }
 
-// Workload is the sandbox a workload token names. Design 006's full workload
-// reference arrives with the tokens of slice 045; the id is the part that
-// exists today and the object leaves room for the rest.
+// Workload is the sandbox a workload token names, by its id. It is an object
+// so that a record can say more of it without changing shape.
 type Workload struct {
 	ID string `json:"id"`
 }
 
-// KindSandbox is the only object kind this slice emits about.
+// KindSandbox is the object kind of a sandbox (spec 003).
 const KindSandbox = "Sandbox"
 
 // Type is design 009's closed event vocabulary. A type outside it is not
@@ -104,8 +103,8 @@ const (
 	TypeDial        Type = "sandbox.dial"
 )
 
-// Types is every type this slice emits, in the order design 009's table
-// lists them. A test walks it.
+// Types is every type that is emitted, in the order design 009's table lists
+// them. A test walks it.
 var Types = []Type{
 	TypeCreated, TypeUpdated, TypeStarted, TypeStopped, TypeDeleted,
 	TypeFailed, TypeLost, TypeRecovering, TypeRecovered, TypeResized, TypeAtCeiling, TypeHostPending, TypeSpawned,
@@ -139,8 +138,7 @@ func Terminal(t Type) bool {
 // Reason is design 009's one transition enum, written in one case.
 type Reason string
 
-// The reasons this slice writes. The rest of design 009's enum belongs to
-// the slices that end a sandbox for those causes.
+// The reasons a record of a sandbox or a volume carries.
 const (
 	ReasonRequest    Reason = "Request"
 	ReasonAutoStop   Reason = "AutoStop"
@@ -168,8 +166,8 @@ const (
 	ReasonHostTimeout Reason = "HostTimeout"
 )
 
-// Reasons is every reason this slice writes; a test holds each record's
-// reason to it.
+// Reasons is every reason a record carries; a test holds each record's reason
+// to it.
 var Reasons = []Reason{
 	ReasonRequest, ReasonAutoStop, ReasonAutoDelete, ReasonExpired,
 	ReasonParent, ReasonExited, ReasonLost, ReasonCreateFailed,

@@ -13,7 +13,7 @@ import (
 	v1 "latere.ai/x/cella/manifest/v1"
 )
 
-// KindSecret is the second object kind this vocabulary carries.
+// KindSecret is the object kind of a secret (spec 018).
 const KindSecret = "Secret"
 
 // The types design 009 names that a Secret produces. A secret's value is not
