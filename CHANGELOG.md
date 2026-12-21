@@ -21,6 +21,9 @@ refused before it is pushed.
 - **`mv` in the `shell` package keeps what is at its destination as GNU's
   does.** `mv -n` keeps an existing file on another mount too, and a
   directory never replaces one that holds something.
+- **A line of the `shell` package ends, with status 1, when your `FS`
+  refuses to write a redirection's file.** In `cat a > b && rm a`, a
+  refused write of `b` leaves `a` in place.
 
 ## v0.26.1 - 2026-12-12
 

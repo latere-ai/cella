@@ -109,12 +109,12 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// errStopped is what a handler answers once the line reached a bound;
-// the interpreter ends the line on it.
+// errStopped is what a handler answers once the line stopped; the
+// interpreter ends the line on it.
 var errStopped = errors.New("shell: the line reached a bound")
 
-// budget is what a line has used of its limits, and the first bound it
-// reached.
+// budget is what a line has used of its limits, and what stopped it: the
+// first bound it reached, or a file it could not write.
 type budget struct {
 	lim    Limits
 	cancel context.CancelFunc
@@ -129,16 +129,23 @@ type budget struct {
 	done    atomic.Bool
 	mu      sync.Mutex
 	message string
+	status  int
 	at      int64
 }
 
-// stop ends the line on the message, said at the line of the command
-// running. The first bound reached is the one the line reports, and
-// nothing written after it reaches the output.
+// stop ends the line on a bound it reached, with status 2.
 func (b *budget) stop(format string, args ...any) {
+	b.end(2, format, args...)
+}
+
+// end ends the line on the message and a status, said at the line of the
+// command running. The first one is what the line reports, and nothing
+// written after it reaches the output.
+func (b *budget) end(status int, format string, args ...any) {
 	b.mu.Lock()
 	if b.message == "" {
 		b.message = fmt.Sprintf(format, args...)
+		b.status = status
 		b.at = b.line.Load()
 		b.out.close()
 		b.done.Store(true)
@@ -154,12 +161,12 @@ func (b *budget) exceeded(format string, args ...any) error {
 	return errStopped
 }
 
-// stopped is the bound the line reached and the line it was reached at,
-// empty when it reached none.
-func (b *budget) stopped() (string, int64) {
+// stopped is what stopped the line, the line it stopped at and the status
+// it ends with; the message is empty when nothing did.
+func (b *budget) stopped() (message string, at int64, status int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.message, b.at
+	return b.message, b.at, b.status
 }
 
 // hold takes n bytes of the Input bound for what who keeps, until it lets

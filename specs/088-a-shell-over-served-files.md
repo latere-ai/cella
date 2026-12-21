@@ -322,9 +322,9 @@ mounts:
   the interpreter 1. The line's status is 2 when it ends on such a
   command; `$?` inside the line reads 1.
 - A write the file system refuses when a redirection's command is done
-  is printed with the shell's words and fails the line when it is the
-  line's last command. dash would have refused it before the command
-  ran, so `echo a > x && echo done` runs `echo done` here.
+  is printed with the shell's words and ends the line with status 1. dash
+  would have refused it before the command ran and gone on, so in
+  `echo a > x || echo b` the second command does not run here.
 - `ls -l` shows a directory's size and link count as a disk does,
   4096 and two plus its subdirectories, and the owner the request
   names.

@@ -120,9 +120,9 @@ func Run(ctx context.Context, fsys FS, mounts []Mount, r Request) (Result, error
 		res.Output, res.Truncated = s.out.result()
 		return res, ctx.Err()
 	}
-	if msg, at := s.budget.stopped(); msg != "" {
+	if msg, at, code := s.budget.stopped(); msg != "" {
 		s.out.last("%s: %d: %s\n", s.name, at, msg)
-		res.ExitCode = 2
+		res.ExitCode = code
 		res.Output, res.Truncated = s.out.result()
 		return res, nil
 	}
@@ -144,13 +144,6 @@ func Run(ctx context.Context, fsys FS, mounts []Mount, r Request) (Result, error
 		// line that ends on one says 2 as dash does; $? within the line
 		// still reads 1.
 		res.ExitCode = 2
-	}
-	if res.ExitCode == 0 && s.writeFailed.Load() {
-		// The interpreter answers a statement's status before its
-		// redirections' files are written; a line that ends on a write
-		// the file system then refused fails, so a caller never reads it
-		// as written.
-		res.ExitCode = 1
 	}
 	res.Output, res.Truncated = s.out.result()
 	return res, nil
@@ -174,9 +167,6 @@ type session struct {
 	// line adds to the parser's count.
 	line   atomic.Int64
 	offset int64
-	// writeFailed is a redirection's file the file system refused once its
-	// command was done, with no command run since.
-	writeFailed atomic.Bool
 	// redirectFailed is a redirection that could not be opened, with no
 	// command run since.
 	redirectFailed atomic.Bool
@@ -224,7 +214,6 @@ func (s *session) call(ctx context.Context, args []string) ([]string, error) {
 		return []string{internalStatus, strconv.Itoa(hc.LastExitStatus)}, nil
 	}
 	s.redirectFailed.Store(false)
-	s.writeFailed.Store(false)
 	switch args[0] {
 	case "echo":
 		return append([]string{internalEcho}, args[1:]...), nil
@@ -469,8 +458,10 @@ func (w *writeFile) Close() error {
 		return nil
 	}
 	if err := w.s.files.write(w.ctx, w.path, w.buf.Bytes()); err != nil {
-		w.s.out.appendf("%s: %d: cannot create %s: %s\n", w.s.name, w.s.line.Load(), w.name, errorText(err))
-		w.s.writeFailed.Store(true)
+		// The interpreter has answered the statement's status by now, so
+		// a command after it would run as if the file were written. The
+		// line ends here instead.
+		w.s.budget.end(1, "cannot create %s: %s", w.name, errorText(err))
 	}
 	return nil
 }

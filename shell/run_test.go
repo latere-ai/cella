@@ -172,8 +172,8 @@ func TestFileSystemErrorsAreSaidAsTheSystemSaysThem(t *testing.T) {
 			"cp: cannot create regular file 'notes/today.md': changed since it was last read; read it again before writing\n", 1},
 		{"write", "/memory/user/x", changed, "echo hi > x",
 			"sh: 1: cannot create x: changed since it was last read; read it again before writing\n", 1},
-		{"write", "/memory/user/x", changed, "echo hi > x; echo $?",
-			"sh: 1: cannot create x: changed since it was last read; read it again before writing\n0\n", 0},
+		{"write", "/memory/user/x", changed, "echo first; echo hi > x; echo $?",
+			"first\nsh: 1: cannot create x: changed since it was last read; read it again before writing\n", 1},
 		{"read", "/memory/user/notes/today.md", syscall.EIO, "cat notes/today.md", "cat: notes/today.md: Input/output error\n", 1},
 		{"read", "/memory/user/notes/today.md", errors.New("unreachable"), "head notes/today.md",
 			"head: cannot open 'notes/today.md' for reading: Input/output error\n", 1},
@@ -281,6 +281,29 @@ func TestDirectoriesARemoveLeaves(t *testing.T) {
 	res := run(t, memDirFS{m}, Request{Command: "rm -d d; rm -dv e; rmdir_ok=$?; echo $rmdir_ok; rm -rf d && ls", Dir: "/memory/user"})
 	if want := "rm: cannot remove 'd': Directory not empty\nremoved directory 'e'\n0\n"; string(res.Output) != want {
 		t.Errorf("got %q, want %q", res.Output, want)
+	}
+}
+
+// TestARefusedWriteEndsTheLine: a redirection's file the file system refuses
+// ends the line, so no command after it runs as if the file were written.
+func TestARefusedWriteEndsTheLine(t *testing.T) {
+	const refused = "sh: 1: cannot create copy: Input/output error\n"
+	for _, line := range []string{
+		"cat notes/today.md > copy && rm notes/today.md",
+		"cat notes/today.md > copy; rm notes/today.md",
+		"if cat notes/today.md > copy; then rm notes/today.md; fi",
+		"{ cat notes/today.md; } > copy && rm notes/today.md",
+		"for i in 1 2; do cat notes/today.md > copy; rm notes/today.md; done",
+	} {
+		m := filesFS()
+		m.fail = map[string]error{"write /memory/user/copy": syscall.EIO}
+		res := run(t, m, Request{Command: line, Dir: "/memory/user"})
+		if string(res.Output) != refused || res.ExitCode != 1 {
+			t.Errorf("%q: got %q exit %d, want %q exit 1", line, res.Output, res.ExitCode, refused)
+		}
+		if _, kept := m.files["/memory/user/notes/today.md"]; !kept {
+			t.Errorf("%q went on past the refused write", line)
+		}
 	}
 }
 

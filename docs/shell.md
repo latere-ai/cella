@@ -105,9 +105,10 @@ more than 32 pipes, or has a pattern with more than 8 `*`.
 
 Where the package differs from a sandbox's shell: `grep` has no
 back-references, `find` and `grep -r` visit names in sorted order,
-`touch` does not change an existing file's time, and `rm` and `mv`
+`touch` does not change an existing file's time, `rm` and `mv`
 refuse a directory a mount is at, or one that holds a mount, before
-touching anything under it.
+touching anything under it, and a line ends with status 1 at the first
+redirection whose file your `FS` refuses to write.
 
 ## Bounds
 
