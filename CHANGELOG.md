@@ -69,6 +69,8 @@ refused before it is pushed.
 - **`shell.Check` holds for every turn of a loop.** A path a later turn
   reads from a variable an earlier turn set is checked as the first turn's
   is.
+- **Following a device's activity misses no entry.** One written while the
+  entries before it are read comes after them.
 
 ## v0.26.1 - 2026-12-12
 

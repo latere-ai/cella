@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -158,6 +159,58 @@ func TestFollowActivity(t *testing.T) {
 	stop := errors.New("stop")
 	if err := FollowActivity(context.Background(), dir, time.Time{}, func(Entry) error { return stop }); !errors.Is(err, stop) {
 		t.Errorf("a failing callback ends the follow with %v", err)
+	}
+}
+
+// TestFollowActivityMissesNothing: what is written while the entries before
+// it are handed over is handed over after them, once, a rotation under the
+// follower included, and since holds for what the log held.
+func TestFollowActivityMissesNothing(t *testing.T) {
+	previous := followPoll
+	followPoll = 10 * time.Millisecond
+	t.Cleanup(func() { followPoll = previous })
+	for _, tc := range []struct {
+		name string
+		max  int64
+	}{{"in one file", ActivityMax}, {"across a rotation", 200}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			a, err := OpenActivity(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = a.Close() })
+			a.max = tc.max
+			now := time.Now()
+			write := func(at time.Time, path string) {
+				if err := a.Write(Entry{Time: at, Type: "Exec", Path: path}); err != nil {
+					t.Error(err)
+				}
+			}
+			write(now.Add(-time.Hour), "old")
+			write(now, "one")
+			write(now, "two")
+			want := []string{"one", "two", "three", "four", "five", "six"}
+			var got []string
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if err = FollowActivity(ctx, dir, now, func(e Entry) error {
+				got = append(got, e.Path)
+				if n := len(got); n+1 < len(want) {
+					// One more line than was read, so the follower is behind.
+					write(now, want[n+1])
+				}
+				if len(got) == len(want) {
+					time.AfterFunc(100*time.Millisecond, cancel)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("followed %v, want %v", got, want)
+			}
+		})
 	}
 }
 

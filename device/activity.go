@@ -268,8 +268,23 @@ func activityFiles(dir string) []string {
 // answers the entries at or after since. A line that does not decode, such
 // as one cut short by a crash, is skipped.
 func ReadActivity(dir string, since time.Time) ([]Entry, error) {
+	return readActivity(activityFiles(dir), since, nil)
+}
+
+// readActivity reads the files at paths in order, but for held, which its
+// caller reads through its own handle.
+func readActivity(paths []string, since time.Time, held *os.File) ([]Entry, error) {
 	var out []Entry
-	for _, path := range activityFiles(dir) {
+	for _, path := range paths {
+		if held != nil {
+			renamed, err := moved(held, path)
+			if err != nil {
+				return nil, err
+			}
+			if !renamed {
+				continue
+			}
+		}
 		raw, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -302,15 +317,6 @@ func decodeEntry(line []byte) (Entry, bool) {
 // one written after, until ctx ends or fn fails. It follows the current file
 // across a rotation.
 func FollowActivity(ctx context.Context, dir string, since time.Time, fn func(Entry) error) error {
-	entries, err := ReadActivity(dir, since)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if err = fn(e); err != nil {
-			return err
-		}
-	}
 	path := filepath.Join(dir, activityName)
 	var (
 		f       *os.File
@@ -322,8 +328,7 @@ func FollowActivity(ctx context.Context, dir string, since time.Time, fn func(En
 			_ = f.Close()
 		}
 	}()
-	// The lines already read are skipped by starting at the file's end.
-	reopen := func(atEnd bool) error {
+	reopen := func() error {
 		if f != nil {
 			_ = f.Close()
 			f = nil
@@ -335,17 +340,23 @@ func FollowActivity(ctx context.Context, dir string, since time.Time, fn func(En
 		if err != nil {
 			return err
 		}
-		if atEnd {
-			if _, err = next.Seek(0, io.SeekEnd); err != nil {
-				_ = next.Close()
-				return err
-			}
-		}
 		f, reader, partial = next, bufio.NewReader(next), nil
 		return nil
 	}
-	if err = reopen(true); err != nil {
+	// The current file is open before the older ones are read, so whatever
+	// is written meanwhile, a rotation included, is read through its handle.
+	if err := reopen(); err != nil {
 		return err
+	}
+	older := activityFiles(dir)
+	entries, err := readActivity(older[:len(older)-1], since, f)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err = fn(e); err != nil {
+			return err
+		}
 	}
 	// drain hands fn every whole line the open file holds past the reader.
 	drain := func() error {
@@ -358,7 +369,7 @@ func FollowActivity(ctx context.Context, dir string, since time.Time, fn func(En
 				}
 				return nil
 			}
-			if e, ok := decodeEntry(partial); ok {
+			if e, ok := decodeEntry(partial); ok && !e.Time.Before(since) {
 				if err := fn(e); err != nil {
 					return err
 				}
@@ -373,6 +384,8 @@ func FollowActivity(ctx context.Context, dir string, since time.Time, fn func(En
 			if err = drain(); err != nil {
 				return err
 			}
+			// What the log held is read: what is written now is new.
+			since = time.Time{}
 			// A rotation moved the file away and the name holds a new one.
 			// The old file is read to its end once more, since the writer
 			// may have added its last lines after the read above.
@@ -384,12 +397,12 @@ func FollowActivity(ctx context.Context, dir string, since time.Time, fn func(En
 				if err = drain(); err != nil {
 					return err
 				}
-				if err = reopen(false); err != nil {
+				if err = reopen(); err != nil {
 					return err
 				}
 				continue
 			}
-		} else if err = reopen(false); err != nil {
+		} else if err = reopen(); err != nil {
 			return err
 		}
 		select {
