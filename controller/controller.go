@@ -1765,7 +1765,7 @@ func (c *Controller) Update(ctx context.Context, obj v1.Sandbox, max int) (v1.Sa
 		return v1.Sandbox{}, c.restoreEgress(ctx, held, obj, err)
 	}
 	if revives {
-		obj.Status.Phase, obj.Status.Reason, obj.Status.ExitCode = PhaseStarting, "", nil
+		obj.Status.Phase, obj.Status.Reason, obj.Status.ExitCode, obj.Status.StoppedAt = PhaseStarting, "", nil, time.Time{}
 		if err := c.persist(ctx, obj, MutationStarted); err != nil {
 			return v1.Sandbox{}, err
 		}
@@ -1796,10 +1796,6 @@ func (c *Controller) revives(ctx context.Context, held, obj v1.Sandbox) (bool, e
 	}
 	if err != nil {
 		return false, err
-	}
-	if from.Memory != to.Memory {
-		// An amount the manifest names is the size from this update on.
-		state.Resources.Memory = string(to.Memory)
 	}
 	return c.raises(obj, state, d), nil
 }

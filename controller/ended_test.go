@@ -360,6 +360,14 @@ func TestRaisingTheCeilingOfAnEndedSandboxIsItsStart(t *testing.T) {
 		t.Fatalf("after the refusal the sandbox is %s under %s with %d starts", got.Status.Phase, got.Spec.Resources.Max.Memory, len(d.started()))
 	}
 
+	// An amount named beside the ceiling starts it as well: the runtime
+	// reports the size the workload was killed at until it runs again.
+	both := next
+	both.Spec.Resources.Memory, both.Spec.Resources.Max.Memory = "512Mi", "512Mi"
+	if _, err := c.Update(t.Context(), both, 1); !errors.Is(err, ErrQuota) {
+		t.Fatalf("an update that names the amount and the ceiling: %v, want ErrQuota", err)
+	}
+
 	deleteSandbox(t, c, second.Status.ID)
 	if _, err := c.Update(t.Context(), next, 1); err != nil {
 		t.Fatal(err)
