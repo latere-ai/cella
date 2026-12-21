@@ -363,7 +363,7 @@ recovery, the re-mint and the revocation (slice 045). Volumes
 | A create that reports `ErrAlreadyExists` during recovery is adopted | `TestRecoveryAdopts` | built |
 | Recovery attempts back off and end in `Failed` with reason `RecoveryExhausted` | `TestRecoveryExhausts`, `TestRecoveryWaitsOutTheBackoff` | built |
 | Without a durable store a lost sandbox is `Deleting` with reason `Lost` after `LostGrace` and not one tick before | `TestLostGraceReaps` | built |
-| `Observed.Rebuild` is called once per tick with what `List` returned, and a rebuild that fails holds the lost rule for that tick | `TestRebuildPerTick`, `TestRebuildIsNotAskedOfASnapshotStore` | built |
+| The lost rule reads what `List` returned, over a store that keeps rows and over a snapshot one, and a store that does not answer holds it for that tick. The observed index `Rebuild` wrote is gone, since nothing read it ([[010-state]]) | `TestAStoreThatDoesNotAnswerUsesUpNoAttempt`, `TestTheLostRuleOverASnapshotStore` | built |
 | A native sandbox whose driver object is deleted behind the controller's back is recovered on the next tick with the same id and labels | `TestRecoveryEndToEndOverNative` | built |
 | `CELLA_DB_URL`, `CELLA_DB_MAX_CONNS`, `CELLA_SECRET_KEY` and `CELLA_LOST_GRACE` take their defaults, accept a value, and refuse a malformed one | `TestStoreDefaults`, `TestStoreConfiguration` | built |
 | The start-up line names the store and whether a lost sandbox is recovered, and a database that does not answer is a start-up failure | `TestServeNamesTheStore`, `TestTheStartUpLineReportsRecovery`, `TestServeRefusesADatabaseItCannotReach` | built |
