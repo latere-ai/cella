@@ -70,8 +70,8 @@ allow list, deny list, or ports), no notion of where an entry is
 injected, no reverse door, no outbound sync client, and no replace-all
 on the registry. Those five are what this spec adds, in `pkg/egress`
 where a second consumer exists and in the `egress` role otherwise; the
-index's Open table carries them. The hosted platform runs a CONNECT
-gateway on the package, and a sibling application platform runs a
+index's Open table carries them. The `egress` role is the only gateway
+on the package today. A sibling application platform plans a
 reverse-door gateway on it and rejected transparent interception for
 its runtimes, a finding this spec keeps by offering both doors. Two
 defects the reference designs had are fixed here: two secrets on one
