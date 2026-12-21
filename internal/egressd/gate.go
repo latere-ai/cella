@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	pkgegress "latere.ai/x/pkg/egress"
 
@@ -306,7 +307,7 @@ func (g *gate) ServeReverse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		http.Error(w, "the first path segment names the destination host", http.StatusBadRequest)
+		http.Error(w, "the first path segment names the destination host, in ASCII", http.StatusBadRequest)
 		return
 	}
 	rec := egress.Record{
@@ -407,11 +408,13 @@ func proxyCredential(header string) string {
 	return password
 }
 
-// splitReversePath cuts the destination out of the first path segment.
+// splitReversePath cuts the destination out of the first path segment. The
+// name is the one the boundary is written in and the one that is dialed, so
+// it is ASCII: an international name is given in its xn-- form.
 func splitReversePath(path string) (host, rest string, ok bool) {
 	trimmed := strings.TrimPrefix(path, "/")
 	host, rest, found := strings.Cut(trimmed, "/")
-	if host == "" {
+	if host == "" || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
 		return "", "", false
 	}
 	if !found {

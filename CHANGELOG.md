@@ -55,6 +55,9 @@ refused before it is pushed.
   another operation on the same worker ends more slowly.
 - **An archive a worker refuses answers with the reason** instead of a closed
   pipe.
+- **The gateway's reverse door takes a destination in ASCII.** An
+  international name is given in its `xn--` form, and any other is refused,
+  so the boundary's lists hold for every name the door dials.
 
 ## v0.26.1 - 2026-12-12
 

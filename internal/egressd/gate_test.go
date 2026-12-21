@@ -387,6 +387,29 @@ func TestATerminatedStreamEndsWhereTheUpstreamEnded(t *testing.T) {
 	}
 }
 
+// TestTheReverseDoorTakesANameInASCII: the reverse door reads the destination
+// in the form the boundary is written in, and refuses any other before a
+// dial.
+func TestTheReverseDoorTakesANameInASCII(t *testing.T) {
+	upstream, trust := upstreamEcho(t)
+	h := newHarness(t, hostPort(t, upstream.URL), trust)
+	h.store.Apply(egress.Map{Principal: "sandbox:sbx_a", Version: 1, Credential: "c", Mode: v1.EgressOpen, Deny: []string{"xn--mnchen-3ya.example.com"}})
+	for path, want := range map[string]int{
+		"/xn--mnchen-3ya.example.com/x":                         http.StatusForbidden,
+		"/" + url.PathEscape("m\u00fcnchen.example.com") + "/x": http.StatusBadRequest,
+	} {
+		if resp, body := reverse(t, h.reverse.URL+path, "c", nil); resp.StatusCode != want {
+			t.Errorf("%s answered %d %q, want %d", path, resp.StatusCode, body, want)
+		}
+	}
+	if n := h.dialed.Load(); n != 0 {
+		t.Errorf("the gateway dialed %d times for a destination the boundary denies", n)
+	}
+	if resp, _ := reverse(t, h.reverse.URL+"/xn--bcher-kva.example.com/x", "c", nil); resp.StatusCode != http.StatusOK {
+		t.Errorf("an admitted name in its ASCII form answered %d", resp.StatusCode)
+	}
+}
+
 // TestTheReverseDoorReadsAPort: a destination written with a port on the
 // reverse door is decided by its host, refused before any dial where that
 // host is an address no boundary admits, and dialed and filed at the port
@@ -612,6 +635,8 @@ func TestSplitReversePath(t *testing.T) {
 		{"/api.example.com/", "api.example.com", "/", true},
 		{"/", "", "", false},
 		{"", "", "", false},
+		{"/xn--mnchen-3ya.example.com/v1", "xn--mnchen-3ya.example.com", "/v1", true},
+		{"/m\u00fcnchen.example.com/v1", "", "", false},
 	} {
 		host, rest, ok := splitReversePath(tc.path)
 		if host != tc.host || rest != tc.rest || ok != tc.ok {
