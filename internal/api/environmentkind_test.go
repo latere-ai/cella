@@ -4,7 +4,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +19,7 @@ import (
 	"latere.ai/x/pkg/authkit/issuertest"
 	"latere.ai/x/pkg/authz"
 
+	"latere.ai/x/cella/authorizer"
 	"latere.ai/x/cella/controller"
 	"latere.ai/x/cella/internal/auth"
 	v1 "latere.ai/x/cella/manifest/v1"
@@ -483,4 +486,56 @@ func TestSchedulingOverHTTP(t *testing.T) {
 	}
 	k.send(http.MethodPost, "/v1/sandboxes/"+waiting.Status.ID+"/exec?wait=1", k.alice, `{"command":["true"]}`, nil, http.StatusConflict)
 	create("q3", "queued", `,"scheduling":{"queue":"rollouts"}`, http.StatusBadRequest)
+}
+
+// asked is the owner policy under a hook that sees each question once it is
+// decided, before the route acts on the answer.
+type asked struct {
+	*auth.OwnerPolicy
+	after func(authz.Request)
+}
+
+func (a *asked) Authorize(ctx context.Context, req authz.Request) (authz.Decision, error) {
+	d, err := a.OwnerPolicy.Authorize(ctx, req)
+	if a.after != nil {
+		a.after(req)
+	}
+	return d, err
+}
+
+// laptop is a worker environment of one name with a capacity that tells one
+// apply of it from another.
+func laptop(sandboxes int) string {
+	return fmt.Sprintf(`{"apiVersion":"cella.latere.ai/v1beta1","kind":"Environment","metadata":{"name":"laptop"},`+
+		`"spec":{"mode":"worker","isolation":"none","capacity":{"sandboxes":%d}}}`, sandboxes)
+}
+
+// TestACreateLeavesAnEnvironmentThatWasMadeMeanwhile: a caller allowed to
+// create an environment changes nothing of one somebody else made under the
+// name while that was decided.
+func TestACreateLeavesAnEnvironmentThatWasMadeMeanwhile(t *testing.T) {
+	for _, route := range []struct{ method, path string }{
+		{"PUT", "/v1/environments/laptop"},
+		{"POST", "/v1/environments"},
+	} {
+		t.Run(route.method, func(t *testing.T) {
+			policy := &asked{OwnerPolicy: &auth.OwnerPolicy{DefaultEnvironment: "default", OwnedEnvironments: true}}
+			k := setupEnvironmentsWith(t, func(d runtime.Driver) runtime.Driver { return d }, policy)
+			made := false
+			policy.after = func(req authz.Request) {
+				if !made && req.Action == authorizer.ActionEnvironmentCreate {
+					made = true
+					k.request("PUT", "/v1/environments/laptop", k.bob, laptop(4), http.StatusCreated)
+				}
+			}
+			k.request(route.method, route.path, k.alice, laptop(9), http.StatusConflict)
+			var stored v1.Environment
+			if err := json.Unmarshal(k.request("GET", "/v1/environments/laptop", k.bob, "", http.StatusOK), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored.Spec.Capacity.Sandboxes != 4 {
+				t.Errorf("the environment holds a capacity of %d, want its owner's 4", stored.Spec.Capacity.Sandboxes)
+			}
+		})
+	}
 }

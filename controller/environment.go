@@ -236,7 +236,7 @@ const ApplyAttempts = 3
 // the store holds.
 func (c *Controller) ApplyEnvironment(ctx context.Context, obj v1.Environment, ifVersion int64) (v1.Environment, bool, error) {
 	if ifVersion > 0 {
-		return c.applyEnvironment(ctx, obj, ifVersion)
+		return c.applyEnvironment(ctx, obj, ifVersion, false)
 	}
 	var (
 		out     v1.Environment
@@ -244,7 +244,7 @@ func (c *Controller) ApplyEnvironment(ctx context.Context, obj v1.Environment, i
 		err     error
 	)
 	for range ApplyAttempts {
-		out, created, err = c.applyEnvironment(ctx, obj, 0)
+		out, created, err = c.applyEnvironment(ctx, obj, 0, false)
 		if !errors.Is(err, ErrVersionConflict) {
 			return out, created, err
 		}
@@ -252,12 +252,25 @@ func (c *Controller) ApplyEnvironment(ctx context.Context, obj v1.Environment, i
 	return out, created, err
 }
 
+// CreateEnvironment writes one resolved Environment under a name nothing
+// holds. A held name is ErrNameTaken and its environment is left as it is.
+func (c *Controller) CreateEnvironment(ctx context.Context, obj v1.Environment) (v1.Environment, error) {
+	out, _, err := c.applyEnvironment(ctx, obj, 0, true)
+	return out, err
+}
+
 // applyEnvironment is one attempt: the driver is built before the write, so
 // an environment whose driver cannot be made is refused rather than stored
-// with nothing serving it.
-func (c *Controller) applyEnvironment(ctx context.Context, obj v1.Environment, ifVersion int64) (v1.Environment, bool, error) {
+// with nothing serving it. With create set it writes a new environment only.
+func (c *Controller) applyEnvironment(ctx context.Context, obj v1.Environment, ifVersion int64, create bool) (v1.Environment, bool, error) {
 	if c.environmentStore == nil {
 		return obj, false, ErrNoEnvironmentStore
+	}
+	c.envMu.Lock()
+	defer c.envMu.Unlock()
+	existing, held := c.environments[obj.Metadata.Name]
+	if create && held {
+		return obj, false, ErrNameTaken
 	}
 	if obj.Spec.Mode == v1.EnvironmentInprocess || obj.Metadata.Name == c.environment {
 		// The in-process environment is the control plane's own object: it
@@ -268,9 +281,6 @@ func (c *Controller) applyEnvironment(ctx context.Context, obj v1.Environment, i
 			return obj, false, ErrEnvironmentReserved
 		}
 	}
-	c.envMu.Lock()
-	defer c.envMu.Unlock()
-	existing, held := c.environments[obj.Metadata.Name]
 	now := c.clock.Now()
 	obj.Status = v1.EnvironmentStatus{
 		ID: obj.Metadata.Name, Owner: obj.Status.Owner, Phase: v1.EnvironmentPending,

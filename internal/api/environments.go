@@ -16,7 +16,6 @@ import (
 	"latere.ai/x/pkg/authz"
 
 	"latere.ai/x/cella/authorizer"
-	"latere.ai/x/cella/controller"
 	"latere.ai/x/cella/internal/auth"
 	"latere.ai/x/cella/internal/events"
 	"latere.ai/x/cella/manifest"
@@ -140,7 +139,18 @@ func (h *handler) environmentApply(w http.ResponseWriter, r *http.Request) {
 		respondError(w, err)
 		return
 	}
-	stored, created, err := h.Controller.ApplyEnvironment(r.Context(), obj, version)
+	var (
+		stored  v1.Environment
+		created bool
+	)
+	if held || version > 0 {
+		stored, created, err = h.Controller.ApplyEnvironment(r.Context(), obj, version)
+	} else {
+		// The caller was allowed a create, so a name somebody took since it
+		// was read is refused rather than updated.
+		stored, err = h.Controller.CreateEnvironment(r.Context(), obj)
+		created = true
+	}
 	if err != nil {
 		respondError(w, err)
 		return
@@ -178,11 +188,7 @@ func (h *handler) environmentCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	// The name is checked after the decision, so a caller who may not create
 	// an environment learns that rather than learning which names are taken.
-	if _, err = h.Controller.GetEnvironment(obj.Metadata.Name); err == nil {
-		respondError(w, controller.ErrNameTaken)
-		return
-	}
-	stored, _, err := h.Controller.ApplyEnvironment(r.Context(), obj, 0)
+	stored, err := h.Controller.CreateEnvironment(r.Context(), obj)
 	if err != nil {
 		respondError(w, err)
 		return
