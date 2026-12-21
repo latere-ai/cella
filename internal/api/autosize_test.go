@@ -342,3 +342,33 @@ func TestAKilledSandboxUnderACeilingNeverAnswersFailed(t *testing.T) {
 		t.Fatalf("with its ceiling raised the killed sandbox answers %s %q, want Starting MemoryRaised", phase, reason)
 	}
 }
+
+// TestAnUpdatePastTheCeilingIsQuotaExceeded: an update that gives a sandbox
+// killed at its memory ceiling room to run again reads the owner's limit from
+// the allow of sandbox.update, as a start does, and past it answers 422
+// quota_exceeded with the sandbox as it was.
+func TestAnUpdatePastTheCeilingIsQuotaExceeded(t *testing.T) {
+	var d *sizingDriver
+	f := setupDriver(t, limit(1), func(native runtime.Driver) runtime.Driver {
+		d = newSizingDriver(native)
+		return d
+	})
+	sized := `{"apiVersion":"cella.latere.ai/v1beta1","kind":"Sandbox","metadata":{"name":"sized"},
+		"spec":{"resources":{"cpu":"500m","memory":"256Mi","max":{"memory":"256Mi"}}}}`
+	var obj v1.Sandbox
+	if err := json.Unmarshal(f.request("POST", "/v1/sandboxes?wait=1", f.alice, sized, http.StatusCreated), &obj); err != nil {
+		t.Fatal(err)
+	}
+	d.kill(obj.Status.ID)
+	if _, err := f.c.Reap(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.request("POST", "/v1/sandboxes?wait=1", f.alice, createBody, http.StatusCreated)
+	raised := strings.Replace(sized, `"max":{"memory":"256Mi"}`, `"max":{"memory":"2Gi"}`, 1)
+	if answer := f.request("PUT", "/v1/sandboxes/sized", f.alice, raised, http.StatusUnprocessableEntity); !strings.Contains(string(answer), `"quota_exceeded"`) {
+		t.Fatalf("an update that would start a second sandbox under a limit of one answered %s", answer)
+	}
+	if phase, reason := phaseOf(t, f.request("GET", "/v1/sandboxes/"+obj.Status.ID, f.alice, "", http.StatusOK)); phase != "Failed" || reason != "OOMKilled" {
+		t.Fatalf("after the refusal the sandbox answers %s %q, want Failed OOMKilled", phase, reason)
+	}
+}
