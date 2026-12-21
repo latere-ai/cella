@@ -4,6 +4,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -442,6 +443,46 @@ func TestExecSocketStdin(t *testing.T) {
 	// Without a terminal the input is not echoed back.
 	if strings.Contains(r.text(), "typed\n") && !strings.Contains(r.text(), "got:typed") {
 		t.Fatalf("the command's input was echoed: %q", r.text())
+	}
+}
+
+// TestInputNobodyReadsHoldsNoSession: a command, with a terminal and without,
+// that ends without reading what the client sent still reports its exit code,
+// and the handler is done with the session once the connection is closed.
+func TestInputNobodyReadsHoldsNoSession(t *testing.T) {
+	stamps := &touchDriver{}
+	f := setupDriver(t, nil, func(d runtime.Driver) runtime.Driver {
+		stamps.Driver = d
+		return stamps
+	})
+	f.h.(*handler).activeEvery = 20 * time.Millisecond
+	obj := f.sandbox("deaf")
+	for name, window := range map[string]string{"command": "", "terminal": `,"cols":80,"rows":24`} {
+		t.Run(name, func(t *testing.T) {
+			conn, r := f.attachTo("/v1/sandboxes/"+obj.Status.ID+"/exec", f.alice,
+				`{"command":["sh","-c","echo started; sleep 0.5; exit 3"]`+window+`}`)
+			r.await(t, "started")
+			sent := make(chan struct{})
+			go func() {
+				defer close(sent)
+				for range 64 {
+					if conn.WriteMessage(websocket.BinaryMessage, bytes.Repeat([]byte("x"), 32*1024)) != nil {
+						return
+					}
+				}
+			}()
+			if last, _ := r.ended(t); last != `{"exit":3}` {
+				t.Errorf("the session ended with %q, want its exit code", last)
+			}
+			_ = conn.Close()
+			<-sent
+			ended := len(stamps.stamped())
+			time.Sleep(200 * time.Millisecond)
+			// One stamp may have been on its way when the session ended.
+			if got := len(stamps.stamped()); got > ended+1 {
+				t.Errorf("the session stamped its sandbox %d times after it ended", got-ended)
+			}
+		})
 	}
 }
 

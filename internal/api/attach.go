@@ -303,12 +303,6 @@ func closeWith(w *frameWriter, code int, reason string) {
 	_ = w.write(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
 }
 
-// inbound is one frame the client sent.
-type inbound struct {
-	kind int
-	data []byte
-}
-
 // drive runs the session until the process ends, the client goes away, or a
 // frame cannot be delivered. The three are distinct: only a process that ended
 // has an exit code to wait for, and waiting on a shell the client abandoned
@@ -336,7 +330,10 @@ func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, s
 		}
 	}()
 
-	frames, gone := make(chan inbound), make(chan struct{})
+	// The client's frames are applied beside the loop below and not in it:
+	// a command that does not read its input holds a write until it ends, and
+	// the loop is what sees it end. Closing the stream releases the write.
+	gone := make(chan struct{})
 	go func() {
 		defer close(gone)
 		for {
@@ -344,11 +341,8 @@ func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, s
 			if err != nil {
 				return
 			}
-			select {
-			case frames <- inbound{kind: kind, data: data}:
-			case <-ended:
-				return
-			}
+			_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
+			h.applyFrame(r, stream, obj, kind, data)
 		}
 	}()
 
@@ -358,8 +352,8 @@ func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, s
 		select {
 		case <-ended:
 			// The client reader is left blocked in ReadMessage until the
-			// connection closes below: a frame it reads after this point is
-			// discarded on the ended channel, so nothing is lost. Forcing it
+			// connection closes below: a frame it reads after this point has
+			// no process to reach, so nothing is lost. Forcing it
 			// out with a read deadline on the hijacked connection is not
 			// safe: with gorilla/websocket v1.5.4 the deadline reaches the
 			// server's own connection reader, which cancels the request
@@ -385,43 +379,38 @@ func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, s
 			if err := w.write(websocket.PingMessage, nil); err != nil {
 				return
 			}
-		case frame := <-frames:
-			_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
-			if !h.applyFrame(r, w, stream, obj, frame) {
-				return
-			}
 		}
 	}
 }
 
-// applyFrame carries out one client frame and reports whether the session
-// goes on.
+// applyFrame carries out one client frame. Input the process does not take is
+// dropped: one that ended, or closed its input, still has an exit code to
+// report, which the loop above reads.
 // Every batch stamps activity, which the controller coalesces per sandbox, so
 // a session holds its sandbox away from the idle rule while it is used.
-func (h *handler) applyFrame(r *http.Request, w *frameWriter, stream runtime.Session, obj v1.Sandbox, frame inbound) bool {
-	switch frame.kind {
+func (h *handler) applyFrame(r *http.Request, stream runtime.Session, obj v1.Sandbox, kind int, data []byte) {
+	switch kind {
 	case websocket.BinaryMessage:
-		if len(frame.data) == 0 {
-			return true
+		if len(data) == 0 {
+			return
 		}
-		if _, err := stream.Write(frame.data); err != nil {
-			return false
+		if _, err := stream.Write(data); err != nil {
+			return
 		}
 		h.touch(r, obj)
 	case websocket.TextMessage:
 		var parsed clientFrame
-		if json.Unmarshal(frame.data, &parsed) != nil || parsed.Resize == nil {
-			return true
+		if json.Unmarshal(data, &parsed) != nil || parsed.Resize == nil {
+			return
 		}
 		if parsed.Resize.Cols <= 0 || parsed.Resize.Rows <= 0 {
-			return true
+			return
 		}
 		if err := stream.Resize(parsed.Resize.Cols, parsed.Resize.Rows); err != nil {
-			return true
+			return
 		}
 		h.touch(r, obj)
 	}
-	return true
 }
 
 // goingAway closes one socket with 1001, going away, when the handler drains,
