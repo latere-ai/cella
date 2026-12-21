@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"latere.ai/x/cella/internal/events"
 	v1 "latere.ai/x/cella/manifest/v1"
 	driver "latere.ai/x/cella/runtime"
 )
@@ -79,6 +78,7 @@ func (h *handler) execStream(w http.ResponseWriter, r *http.Request, obj v1.Sand
 		// bounded form reports for the same end.
 		code, err = 124, nil
 	}
+	defer h.emitExec(r, obj, started, code, err)
 	if err == nil {
 		err = copyErr
 	}
@@ -86,9 +86,7 @@ func (h *handler) execStream(w http.ResponseWriter, r *http.Request, obj v1.Sand
 		frames.fail(err, requestID)
 		return
 	}
-	elapsed := time.Since(started).Milliseconds()
 	_ = frames.write(channelExit, []byte(strconv.Itoa(code)))
-	h.emit(r, obj, events.TypeExec, events.Exec{ExitCode: code, DurationMS: elapsed})
 }
 
 // execFrames writes design 008's frames to one response body. Two output

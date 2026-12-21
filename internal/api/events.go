@@ -56,6 +56,19 @@ func (h *handler) emit(r *http.Request, obj v1.Sandbox, kind events.Type, data a
 	h.Events.Write(ctx, record)
 }
 
+// noExitCode is the exit code of a command that ended without one being read:
+// its caller left and it was ended with them, or its environment failed.
+const noExitCode = -1
+
+// emitExec records that a command the driver took has ended, however it ended.
+// err is why its exit code could not be read.
+func (h *handler) emitExec(r *http.Request, obj v1.Sandbox, started time.Time, code int, err error) {
+	if err != nil {
+		code = noExitCode
+	}
+	h.emit(r, obj, events.TypeExec, events.Exec{ExitCode: code, DurationMS: time.Since(started).Milliseconds()})
+}
+
 // journalTimeout bounds writing one operation's record once the request
 // that asked for it may have ended.
 const journalTimeout = 10 * time.Second

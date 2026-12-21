@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"encoding/json/v2"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"slices"
@@ -206,6 +207,75 @@ func TestOperationsAreRecorded(t *testing.T) {
 	}
 	if len(files.Paths) != 1 || files.Paths[0] != "/workspace/canary.txt" || files.Bytes == 0 {
 		t.Errorf("the export record is %+v", files)
+	}
+}
+
+// TestEveryCommandThatEndedIsRecorded: each form of an exec leaves one record,
+// with the exit code, or -1 for a command that ended with the caller who left.
+// An attached terminal is a session and not a command, and leaves none.
+func TestEveryCommandThatEndedIsRecorded(t *testing.T) {
+	const run, hold = `{"command":["sh","-c","exit 3"]}`, `{"command":["sh","-c","echo up; exec sleep 60"]}`
+	for _, tc := range []struct {
+		name string
+		exec func(f *recorded, base string)
+		want []int
+	}{
+		{"waited for", func(f *recorded, base string) {
+			f.request("POST", base+"/exec?wait=1", f.alice, run, 200)
+		}, []int{3}},
+		{"streamed", func(f *recorded, base string) {
+			readFrames(f.t, f.openStream("POST", base+"/exec", f.alice, run).Body)
+		}, []int{3}},
+		{"streamed to a caller who left", func(f *recorded, base string) {
+			res := f.openStream("POST", base+"/exec", f.alice, hold)
+			if _, err := io.ReadFull(res.Body, make([]byte, 5+len("up\n"))); err != nil {
+				f.t.Fatal(err)
+			}
+			_ = res.Body.Close()
+		}, []int{-1}},
+		{"over the socket", func(f *recorded, base string) {
+			_, reader := f.attachTo(base+"/exec", f.alice, run)
+			reader.ended(f.t)
+		}, []int{3}},
+		{"over the socket with a window", func(f *recorded, base string) {
+			_, reader := f.attachTo(base+"/exec", f.alice, `{"command":["sh","-c","exit 3"],"cols":80,"rows":24}`)
+			reader.ended(f.t)
+		}, []int{3}},
+		{"over the socket of a caller who left", func(f *recorded, base string) {
+			conn, reader := f.attachTo(base+"/exec", f.alice, hold)
+			reader.await(f.t, "up")
+			_ = conn.Close()
+		}, []int{-1}},
+		{"an attached terminal", func(f *recorded, base string) {
+			_, reader := f.attachTo(base+"/attach", f.alice, run)
+			reader.ended(f.t)
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupRecorded(t)
+			obj := f.sandbox("work")
+			tc.exec(f, "/v1/sandboxes/"+obj.Status.ID)
+			var got []int
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				got = nil
+				for _, r := range f.records(obj.Status.ID) {
+					if r.Type != events.TypeExec {
+						continue
+					}
+					var data events.Exec
+					if err := json.Unmarshal(r.Data, &data); err != nil {
+						t.Fatal(err)
+					}
+					got = append(got, data.ExitCode)
+				}
+				if len(got) >= len(tc.want) || time.Now().After(deadline) {
+					break
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("the records of commands that ended carry the exit codes %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

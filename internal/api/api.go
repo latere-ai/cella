@@ -912,6 +912,7 @@ func (h *handler) execWait(w http.ResponseWriter, r *http.Request, obj v1.Sandbo
 	}
 	if copyErr != nil {
 		respondError(w, &manifest.Error{Code: "driver_unavailable", Detail: "exec output stream failed: " + copyErr.Error()})
+		h.emitExec(r, obj, started, 0, copyErr)
 		return
 	}
 	code, err := running.Wait(ctx)
@@ -919,13 +920,12 @@ func (h *handler) execWait(w http.ResponseWriter, r *http.Request, obj v1.Sandbo
 		code = 124
 		err = nil
 	}
+	defer h.emitExec(r, obj, started, code, err)
 	if err != nil {
 		respondError(w, err)
 		return
 	}
-	elapsed := time.Since(started).Milliseconds()
-	respond(w, 200, execResult{code, string(stdout.data), string(stderr.data), stdout.truncated || stderr.truncated, elapsed})
-	h.emit(r, obj, events.TypeExec, events.Exec{ExitCode: code, DurationMS: elapsed})
+	respond(w, 200, execResult{code, string(stdout.data), string(stderr.data), stdout.truncated || stderr.truncated, time.Since(started).Milliseconds()})
 }
 
 type cappedBuffer struct {

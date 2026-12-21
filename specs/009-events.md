@@ -146,7 +146,7 @@ and that every emission point a spec names is here.
 | `sandbox.recovered` | a lost sandbox recreated | `{workspace: "kept" or "recreated", volumes: []string}` | 005 |
 | `sandbox.resized`, `sandbox.at_ceiling` | a size change applied; usage passed the warning fraction of `resources.max`, or a process was killed for memory, with no room left | `{resource, from, to, reason, moved}`, with `from` and `to` as quantities and `reason` one of `usage`, `oom`, `update`; `{resource, used, max}`, with `used` in bytes | 078 |
 | `sandbox.spawned` | a workload created a child | `{child: sbx_..., budgetLeft}` | 022 |
-| `sandbox.exec` | a command ended | `{exitCode, durationMs}`; never the command, its input or its output | 008 |
+| `sandbox.exec` | a command ended, in any form of exec | `{exitCode, durationMs}`, with `exitCode` -1 where the command ended with the caller who left and none was read; never the command, its input or its output | 008 |
 | `sandbox.attach`, `sandbox.dial`, `sandbox.screen` | a session ended | `{durationMs, bytesIn, bytesOut}` | 008, 023 |
 | `sandbox.files` | a transfer or a file operation ended | `{operation, direction, paths: []string, bytes}`; `operation` is `import`, `export`, `read`, `write`, `stat`, `list`, `mkdir`, `remove` or `move`, and `direction` is on a transfer only ([[033-file-operations]]) | 008 |
 | `sandbox.input`, `sandbox.screenshot` | an operation ended | `{events: n}`; `{width, height, format}`; never text or frame bytes | 023 |

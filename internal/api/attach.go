@@ -152,7 +152,11 @@ func (h *handler) session(r *http.Request, conn *websocket.Conn, obj v1.Sandbox,
 		return
 	}
 	defer func() { _ = stream.Close() }()
-	h.drive(r, conn, writer, stream, obj, requestID)
+	started := time.Now()
+	code, err := h.drive(r, conn, writer, stream, obj, requestID)
+	if !terminal {
+		h.emitExec(r, obj, started, code, err)
+	}
 }
 
 // readRequest reads the first frame, which design 008 fixes as one text frame
@@ -303,11 +307,15 @@ func closeWith(w *frameWriter, code int, reason string) {
 	_ = w.write(websocket.CloseMessage, websocket.FormatCloseMessage(code, reason))
 }
 
+// errClientLeft is a session whose process had not ended when its client was
+// gone, so it has no exit code.
+var errClientLeft = errors.New("the client left before the process ended")
+
 // drive runs the session until the process ends, the client goes away, or a
-// frame cannot be delivered. The three are distinct: only a process that ended
-// has an exit code to wait for, and waiting on a shell the client abandoned
-// would never return.
-func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, stream runtime.Session, obj v1.Sandbox, requestID string) {
+// frame cannot be delivered, and returns the exit code or why there is none.
+// The three are distinct: only a process that ended has an exit code to wait
+// for, and waiting on a shell the client abandoned would never return.
+func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, stream runtime.Session, obj v1.Sandbox, requestID string) (int, error) {
 	conn.SetReadLimit(sessionFrameBytes)
 	_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
 	conn.SetPongHandler(func(string) error { return conn.SetReadDeadline(time.Now().Add(idleTimeout)) })
@@ -365,19 +373,19 @@ func (h *handler) drive(r *http.Request, conn *websocket.Conn, w *frameWriter, s
 			if err != nil {
 				h.metrics.Exec(metrics.ExitFailed)
 				w.fail(err, requestID)
-				return
+				return 0, err
 			}
 			h.metrics.Exec(metrics.ExitOf(code))
 			_ = w.writeJSON(exitFrame{Exit: code})
 			closeWith(w, websocket.CloseNormalClosure, "")
-			return
+			return code, nil
 		case <-undelivered:
-			return
+			return 0, errClientLeft
 		case <-gone:
-			return
+			return 0, errClientLeft
 		case <-ping.C:
 			if err := w.write(websocket.PingMessage, nil); err != nil {
-				return
+				return 0, errClientLeft
 			}
 		}
 	}
