@@ -254,7 +254,7 @@ request with nothing written. See [[072-create-answers-at-once]].
 
 ### Update
 
-On a `desired` that differs from the last applied desired state, the
+On a `desired` that differs from the one the control plane holds, the
 controller computes the `Change` from the diff of mutable fields and
 applies it so that at no instant is the effective boundary wider than
 both the old and the new manifest. The boundary is enforced twice, by
