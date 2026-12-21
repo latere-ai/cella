@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -169,10 +170,9 @@ func labelPath(key string) string { return "/metadata/labels/" + jsonPointer(key
 // with, listing the token and the trust file, so the kubelet syncs
 // both files into the running container; the Pod's labels follow the claim's
 // so a cluster selecting on them sees one sandbox and not an entry beside it.
-// The proxy variables are not projected: a running container's environment
-// cannot change, so the adopted workload runs confined by the entry's rule
-// and is not pointed at the gateway until its next start, whose Pod is
-// rendered from the adopted record and carries them.
+// The gateway's variables are written into the container for the commands run
+// in it (writeGateway); its main process keeps the environment it started with
+// until the next start, whose Pod is rendered from the adopted record.
 //
 // The adopter's credentials are written into the same Secret, which is where
 // a command reads the environment from and where the next start renders it
@@ -205,6 +205,34 @@ func (d *Driver) projectAdopted(ctx context.Context, id string, owner *corev1.Pe
 		Patch(ctx, objectName(id), types.StrategicMergePatchType, patch, metav1.PatchOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("adopting %s: pod patch: %w", id, err)
+	}
+	return d.writeGateway(ctx, id, a.Egress)
+}
+
+// gatewayFile holds the gateway's variables of an adopted sandbox as a shell
+// reads them, for wrapped. /tmp is gone with the container, and the next one
+// starts with the variables in its environment.
+const gatewayFile = "/tmp/.cella-gateway"
+
+// writeGateway writes gatewayFile, readable by the sandbox's user alone. The
+// variables travel on the command's stdin, so the request that carries them
+// names none.
+func (d *Driver) writeGateway(ctx context.Context, id string, boundary driver.Egress) error {
+	added := egressEnv(nil, boundary)
+	if len(added) == 0 {
+		return nil
+	}
+	if d.stream == nil {
+		return fmt.Errorf("adopting %s: %w: this driver was built without a cluster connection", id, driver.ErrUnsupported)
+	}
+	var exports strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(added)) {
+		fmt.Fprintf(&exports, "export %s='%s'\n", name, strings.ReplaceAll(added[name], "'", `'\''`))
+	}
+	var diagnostic tail
+	o := execOpts{argv: []string{"sh", "-c", `umask 077 && cat > "$0"`, gatewayFile}, stdin: true}
+	if err := d.stream.stream(ctx, objectName(id), o, strings.NewReader(exports.String()), &diagnostic, &diagnostic); err != nil {
+		return fmt.Errorf("adopting %s: the gateway's variables: %w: %s", id, err, strings.TrimSpace(diagnostic.String()))
 	}
 	return nil
 }

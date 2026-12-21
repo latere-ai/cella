@@ -104,6 +104,7 @@ func adoptRewritesTheRecord(t tb, open func() runtime.Driver, opts Options) {
 		Env:       map[string]string{"GREETING": "adopted"},
 		Lifecycle: runtime.Lifecycle{TTL: time.Hour, AutoStop: time.Minute, AutoDelete: 2 * time.Minute},
 		Token:     []byte("adopted.workload.token"),
+		Egress:    runtime.Egress{ProxyAddr: "gateway.example.com:3128", ReverseAddr: "gateway.example.com:8080", Credential: "adopted-credential"},
 	}
 	must(t, d.Update(ctx, id, runtime.Change{Adopt: &adoption}), "Adopt "+id)
 	s, err := d.Inspect(ctx, id)
@@ -121,6 +122,8 @@ func adoptRewritesTheRecord(t tb, open func() runtime.Driver, opts Options) {
 	expect(t, got == "adopted", "the adopted environment is %q, want %q", got, "adopted")
 	got = script(t, d, opts, id, `cat "$CELLA_TOKEN_FILE"`)
 	expect(t, got == string(adoption.Token), "the adopted token is %q, want %q", got, adoption.Token)
+	got = script(t, d, opts, id, `printf '%s %s' "$CELLA_GATEWAY_URL" "$CELLA_GATEWAY_CREDENTIAL"`)
+	expect(t, got == "http://gateway.example.com:8080 adopted-credential", "a command in the adopted sandbox has the gateway %q", got)
 }
 
 // prewarmAndAdoptIsExclusive is spec 004's case: two adopters, one entry, one

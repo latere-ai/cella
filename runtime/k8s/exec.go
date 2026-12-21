@@ -155,10 +155,19 @@ func (d *Driver) Exec(ctx context.Context, id string, req driver.ExecRequest) (d
 // sandbox's own values in the common case and the command sees the same
 // environment. held is that start environment as startedWith read it. The
 // request's own variables are always on the argv; they have no other way in.
+//
+// The gateway's variables hold its credential, so the ones the container
+// started without, which is an adopted sandbox's, are read from gatewayFile
+// and never put on the argv.
 func wrapped(spec driver.CreateSpec, held map[string]string, argv []string, env map[string]string, workdir string) []string {
-	environment := map[string]string{}
-	for name, value := range spec.Env {
+	gateway := egressEnv(nil, spec.Egress)
+	environment, fromFile := map[string]string{}, false
+	for name, value := range egressEnv(spec.Env, spec.Egress) {
 		if have, ok := held[name]; ok && have == value {
+			continue
+		}
+		if _, ok := gateway[name]; ok {
+			fromFile = true
 			continue
 		}
 		environment[name] = value
@@ -170,7 +179,11 @@ func wrapped(spec driver.CreateSpec, held map[string]string, argv []string, env 
 	if workdir == "" {
 		workdir = workspacePath(spec)
 	}
-	return wrapArgv(argv, environment, workdir)
+	argv = wrapArgv(argv, environment, workdir)
+	if fromFile {
+		argv = append([]string{"sh", "-c", `[ ! -r "$0" ] || . "$0"; exec "$@"`, gatewayFile}, argv...)
+	}
+	return argv
 }
 
 // runningClaim is the read every execution path shares: the sandbox exists,

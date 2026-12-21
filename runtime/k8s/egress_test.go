@@ -645,8 +645,9 @@ func TestAnAdoptionWritesTheAuthority(t *testing.T) {
 	if !slices.ContainsFunc(items, func(i corev1.KeyToPath) bool { return i.Key == authorityKey }) {
 		t.Fatalf("the entry's projection lists %v, without the authority", items)
 	}
-	// The running entry's environment cannot change, so the proxy variables
-	// arrive with its next Pod, rendered from the adopted record.
+	// The running container's environment cannot change: its main process has
+	// the proxy variables from its next Pod on, rendered from the adopted
+	// record, and a command reads them from the file the adoption wrote.
 	if _, ok := h.envOf(t, h.podOf(t, "sbx_pool"))["HTTPS_PROXY"]; ok {
 		t.Fatal("the entry's running Pod was rewritten with the proxy variables")
 	}

@@ -148,9 +148,10 @@ Two limits hold on this runtime:
   use the gateway reaches the control plane's host as any other host the
   boundary admits.
 - A sandbox taken from a warm pool started before it had a gateway, so its
-  environment carries none of the variables above until its next start,
-  whose Pod carries them. Until then its commands reach the gateway only
-  where they are pointed at it by hand.
+  main process has none of the variables above until its next start. Every
+  command run in it has them. They are read from `/tmp/.cella-gateway`,
+  which only the sandbox's user can read; a sandbox that deletes the file
+  runs its commands without them until its next start.
 
 ### Turning it on
 

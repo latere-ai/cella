@@ -4,7 +4,15 @@
 package k8s
 
 import (
+	"context"
 	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,6 +38,146 @@ func prewarm(t *testing.T, h *harness, id string) driver.State {
 		t.Fatal(err)
 	}
 	return state
+}
+
+// onThisHost runs a container's commands on this computer, with the
+// environment its Pod started with and the paths of the container under dir.
+func (h *harness) onThisHost(t *testing.T, id, dir string) {
+	h.exec.handle = func(ctx context.Context, c execCall, stdin io.Reader, stdout, stderr io.Writer) error {
+		argv := slices.Clone(c.argv)
+		for i, arg := range argv {
+			switch arg {
+			case gatewayFile:
+				argv[i] = filepath.Join(dir, path.Base(gatewayFile))
+			case driver.DefaultWorkdir:
+				argv[i] = dir
+			}
+		}
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		for name, value := range h.envOf(t, h.podOf(t, id)) {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+		cmd.Stdout, cmd.Stderr = stdout, stderr
+		if !c.tty {
+			// A terminal's input ends with the session, after the command.
+			cmd.Stdin = stdin
+		}
+		return cmd.Run()
+	}
+}
+
+// TestAnAdoptedSandboxCommandsReachTheGateway: a command run in an adopted
+// sandbox has the gateway's variables although its container started without
+// them. They are in a file only the sandbox's user reads, and in no request
+// for a command.
+func TestAnAdoptedSandboxCommandsReachTheGateway(t *testing.T) {
+	h := newHarnessWith(t, withGateway)
+	const id = "sbx_pool"
+	prewarm(t, h, id)
+	dir := t.TempDir()
+	h.onThisHost(t, id, dir)
+	boundary := gatewaySpec(id).Egress
+	boundary.Credential = "it's a $credential"
+	if err := h.Update(t.Context(), id, driver.Change{Adopt: &driver.Adoption{
+		Owner: "alice", Name: "adopted", Env: map[string]string{"GREETING": "hello"}, Token: []byte("workload"), Egress: boundary,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(dir, path.Base(gatewayFile)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("the gateway's variables are in a file of mode %v", info.Mode())
+	}
+
+	parse := func(out []byte) map[string]string {
+		got := map[string]string{}
+		for line := range strings.Lines(string(out)) {
+			name, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
+			got[name] = value
+		}
+		return got
+	}
+	command := func(env map[string]string) map[string]string {
+		t.Helper()
+		e, err := h.Exec(t.Context(), id, driver.ExecRequest{Command: []string{"env"}, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := io.ReadAll(e.Stdout())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, err := e.Wait(t.Context()); err != nil || code != 0 {
+			t.Fatalf("env ended with %d, %v", code, err)
+		}
+		return parse(out)
+	}
+	want := egressEnv(map[string]string{"GREETING": "hello"}, boundary)
+	holds := func(what string, got map[string]string) {
+		t.Helper()
+		for name, value := range want {
+			if got[name] != value {
+				t.Errorf("%s has %s %q, want %q", what, name, got[name], value)
+			}
+		}
+	}
+	holds("a command", command(nil))
+	session, err := h.Attach(t.Context(), id, driver.AttachRequest{Command: []string{"env"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holds("a terminal", parse(out))
+	if got := command(map[string]string{"HTTPS_PROXY": "mine"}); got["HTTPS_PROXY"] != "mine" || got["HTTP_PROXY"] != want["HTTP_PROXY"] {
+		t.Errorf("a command with a proxy of its own runs with %v", got)
+	}
+	for _, c := range h.exec.ran() {
+		for _, name := range []string{"HTTPS_PROXY", "CELLA_GATEWAY_CREDENTIAL"} {
+			if strings.Contains(strings.Join(c.argv, " "), want[name]) {
+				t.Errorf("a request for a command names the value of %s: %q", name, c.argv)
+			}
+		}
+	}
+
+	// The next start's container has the variables itself.
+	if err := h.Stop(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, path.Base(gatewayFile))); err != nil {
+		t.Fatal(err)
+	}
+	holds("a command after a start", command(nil))
+	if argv := h.exec.last().argv; slices.Contains(argv, gatewayFile) {
+		t.Errorf("a command after a start reads %q", argv)
+	}
+}
+
+// TestAnAdoptionThatCannotWriteTheGatewayLeavesNoSandbox: a sandbox whose
+// commands would not know their gateway is not handed over.
+func TestAnAdoptionThatCannotWriteTheGatewayLeavesNoSandbox(t *testing.T) {
+	h := newHarnessWith(t, withGateway)
+	const id = "sbx_pool"
+	prewarm(t, h, id)
+	h.exec.handle = func(_ context.Context, _ execCall, _ io.Reader, _, stderr io.Writer) error {
+		_, _ = io.WriteString(stderr, "No space left on device")
+		return exited(1)
+	}
+	err := h.Update(t.Context(), id, driver.Change{Adopt: &driver.Adoption{Owner: "alice", Name: "adopted", Egress: gatewaySpec(id).Egress}})
+	if err == nil || !strings.Contains(err.Error(), "No space left") {
+		t.Fatalf("the adoption answered %v, want what the container said", err)
+	}
+	if _, err := h.Inspect(t.Context(), id); !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("the entry is still there: %v", err)
+	}
 }
 
 // TestPoolEntryIsUnowned holds the entry's shape: the claim and the Pod carry

@@ -82,6 +82,11 @@ refused before it is pushed.
   one by itself after 6 hours.
 - **File operations on a stopped sandbox take turns on Kubernetes.** Each
   runs in a helper Pod of its own that is there until the operation ends.
+- **A command in a sandbox taken from a warm pool on Kubernetes has its
+  gateway's variables at once.** The adoption writes them into the
+  container, in a file only the sandbox's user reads. The sandbox's main
+  process has them from its next start, as before, and so does a sandbox
+  that was taken before this release.
 
 ## v0.26.1 - 2026-12-12
 

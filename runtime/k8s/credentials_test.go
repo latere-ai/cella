@@ -134,9 +134,13 @@ func (h *harness) ran(t *testing.T, id string, env map[string]string) []string {
 	return h.exec.last().argv
 }
 
-// assignments is what an argv's leading env sets.
+// assignments is what an argv's leading env sets, after the file an adopted
+// sandbox's command reads.
 func assignments(argv []string) map[string]string {
 	out := map[string]string{}
+	if len(argv) > 4 && argv[3] == gatewayFile {
+		argv = argv[4:]
+	}
 	if len(argv) == 0 || argv[0] != "env" {
 		return out
 	}
