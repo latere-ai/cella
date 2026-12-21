@@ -162,10 +162,11 @@ Every terminal transition of [[005-lifecycle-controller]] carries one
 `Reason` from one enum, written in one case:
 
 `Request`, `AutoStop`, `AutoDelete`, `Expired`, `Exited`, `Lost`,
-`Parent`, `Preempted`, `CreateFailed`, `NoCapacity`, `StartDeadline`,
-`DriverFailed`, `OOMKilled`, `RecoveryExhausted`, `VolumeMissing`,
-`VolumeBusy`, `SourceUnreachable`, `SourceTooLarge`,
-`SourceDigestMismatch`, `SourceUnsupported`, `ClassUnavailable`.
+`Parent`, `Preempted`, `CreateFailed`, `HostRefused`, `HostTimeout`,
+`NoCapacity`, `StartDeadline`, `DriverFailed`, `OOMKilled`,
+`RecoveryExhausted`, `VolumeMissing`, `VolumeBusy`, `SourceUnreachable`,
+`SourceTooLarge`, `SourceDigestMismatch`, `SourceUnsupported`,
+`ClassUnavailable`.
 
 A refused apply and a denied action are not mutations and emit no
 event; the request log and the metrics of [[017-observability]] carry

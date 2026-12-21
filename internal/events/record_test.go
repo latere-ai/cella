@@ -309,6 +309,8 @@ func TestReasonOfHoldsTheEnum(t *testing.T) {
 		{"Preempted", TypeStopped, ReasonPreempted},
 		{"NoCapacity", TypeFailed, ReasonNoCapacity},
 		{"StartDeadline", TypeFailed, ReasonStartDeadline},
+		{"HostRefused", TypeFailed, ReasonHostRefused},
+		{"HostTimeout", TypeFailed, ReasonHostTimeout},
 	} {
 		if got := ReasonOf(tc.status, tc.kind); got != tc.want {
 			t.Errorf("ReasonOf(%q, %s) = %q, want %q", tc.status, tc.kind, got, tc.want)

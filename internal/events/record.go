@@ -163,6 +163,9 @@ const (
 	ReasonPreempted     Reason = "Preempted"
 	ReasonNoCapacity    Reason = "NoCapacity"
 	ReasonStartDeadline Reason = "StartDeadline"
+	// A create the host of a worker refused, or did not answer in time.
+	ReasonHostRefused Reason = "HostRefused"
+	ReasonHostTimeout Reason = "HostTimeout"
 )
 
 // Reasons is every reason this slice writes; a test holds each record's
@@ -173,6 +176,7 @@ var Reasons = []Reason{
 	ReasonDriverFailed, ReasonRecoveryExhausted, ReasonVolumeMissing,
 	ReasonPreempted, ReasonNoCapacity, ReasonStartDeadline,
 	ReasonSourceUnreachable, ReasonSourceTooLarge, ReasonSourceUnsupported,
+	ReasonHostRefused, ReasonHostTimeout,
 }
 
 // ReasonOf maps a status reason to the closed enum. A driver names failures
