@@ -333,6 +333,23 @@ func TestPoolPrewarmMatchesItsOwnShape(t *testing.T) {
 	}
 }
 
+// TestPoolPrewarmsTheDesktop: an entry of a shape with a display is made with
+// it, since a desktop cannot be added at adoption.
+func TestPoolPrewarmsTheDesktop(t *testing.T) {
+	c, d, _ := newPool(t, poolOptions(1))
+	setPool(c, v1.PoolSpec{Size: 1, Display: &v1.Display{Width: 1280, Height: 800}})
+	if _, err := c.Refill(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	entries := d.entries()
+	if len(entries) != 1 {
+		t.Fatalf("the pool holds %d entries, want 1", len(entries))
+	}
+	if got := d.specs[entries[0].ID].Display; got == nil || got.Width != 1280 || got.Height != 800 {
+		t.Errorf("the entry was made with the display %+v, want 1280x800", got)
+	}
+}
+
 // TestPoolMatchesOnTheDesktop holds the display half of the match rule. A
 // desktop is sized when the entry comes up and a running X server cannot be
 // resized, so a manifest asking for a geometry the entry does not have takes

@@ -239,7 +239,7 @@ func poolShape(pool v1.PoolSpec) string {
 		string(pool.Resources.CPU), string(pool.Resources.Memory), string(pool.Resources.Disk),
 	}
 	if d := pool.Display; d != nil {
-		parts = append(parts, fmt.Sprintf("%dx%d", d.Width, d.Height))
+		parts = append(parts, fmt.Sprintf("display %dx%d", d.Width, d.Height))
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:8])
@@ -257,6 +257,7 @@ func (c *Controller) prewarm(ctx context.Context, environment string, pool v1.Po
 		ID:        id,
 		Image:     pool.Image,
 		Resources: resourcesOf(pool.Resources),
+		Display:   geometryOf(pool.Display),
 		Labels:    map[string]string{PoolShapeLabel: poolShape(pool)},
 		Prewarm:   true,
 	})
