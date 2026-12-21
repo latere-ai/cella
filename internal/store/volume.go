@@ -115,6 +115,7 @@ func (c *Controlled) RemoveVolume(ctx context.Context, act controller.VolumeAct)
 	}
 	c.mu.Lock()
 	delete(c.versions, id)
+	delete(c.phases, id)
 	c.mu.Unlock()
 	return nil
 }

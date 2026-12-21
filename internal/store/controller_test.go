@@ -105,6 +105,32 @@ func TestBridgeWritesAreConditional(t *testing.T) {
 	}
 }
 
+// TestBridgeForgetsWhatItRemoved: the bridge remembers a row for as long as
+// the row is there, so a process that makes and deletes objects for months
+// holds no more than the ones that live.
+func TestBridgeForgetsWhatItRemoved(t *testing.T) {
+	c, _ := bound(t)
+	ctx := t.Context()
+	vol := volume("vol_a", "grader")
+	_, err := c.WriteEnvironment(ctx, environment("eu-gpu"), 0, controller.MutationEnvironmentCreated)
+	if err = errors.Join(err,
+		c.Write(ctx, sandbox("sbx_a", "work", driver.Pending), controller.MutationCreated),
+		c.WriteVolume(ctx, controller.VolumeAct{Type: controller.MutationVolumeCreated, Object: vol}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(
+		c.Remove(ctx, "sbx_a", controller.MutationDeleted),
+		c.RemoveVolume(ctx, controller.VolumeAct{Type: controller.MutationVolumeDeleted, Object: vol}),
+		c.RemoveEnvironment(ctx, "eu-gpu", controller.MutationEnvironmentDeleted),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if versions, phases := c.Remembered(); versions != 0 || phases != 0 {
+		t.Errorf("the bridge holds %d versions and %d phases of rows that are gone", versions, phases)
+	}
+}
+
 // TestBridgeRemoves: a deleted object leaves the map and its removal is in the
 // journal; removing it twice is not an error, because another replica may have
 // ended it first.

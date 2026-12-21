@@ -349,6 +349,7 @@ func (c *Controlled) Remove(ctx context.Context, id, mutation string) error {
 	}
 	c.mu.Lock()
 	delete(c.versions, id)
+	delete(c.phases, id)
 	c.mu.Unlock()
 	return nil
 }

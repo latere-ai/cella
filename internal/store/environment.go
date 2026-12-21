@@ -139,7 +139,7 @@ func (c *Controlled) WriteEnvironmentStatus(ctx context.Context, obj v1.Environm
 // RemoveEnvironment deletes one Environment and appends the mutation, in one
 // transaction.
 func (c *Controlled) RemoveEnvironment(ctx context.Context, name, mutation string) error {
-	return c.write(ctx, func(tx Tx) error {
+	if err := c.write(ctx, func(tx Tx) error {
 		obj := v1.Environment{Metadata: v1.Metadata{Name: name}, Status: v1.EnvironmentStatus{ID: name}}
 		if row, err := tx.Desired().Get(ctx, KindEnvironment, name); err == nil {
 			if decoded, err := decodeEnvironment(row); err == nil {
@@ -157,7 +157,13 @@ func (c *Controlled) RemoveEnvironment(ctx context.Context, name, mutation strin
 		}
 		_, err = tx.Journal().Append(ctx, event)
 		return err
-	})
+	}); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	delete(c.phases, name)
+	c.mu.Unlock()
+	return nil
 }
 
 // environmentRecord is the journal row for one act on an environment: design
