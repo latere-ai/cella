@@ -410,6 +410,55 @@ func TestTheReverseDoorTakesANameInASCII(t *testing.T) {
 	}
 }
 
+// TestTheReverseDoorStreams: what the upstream has sent reaches the client
+// behind the reverse door while the answer is still open.
+func TestTheReverseDoorStreams(t *testing.T) {
+	next := make(chan struct{})
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []string{"", "data: one\n\n", "data: two\n\n"} {
+			_, _ = io.WriteString(w, event)
+			_ = http.NewResponseController(w).Flush()
+			select {
+			case <-next:
+			case <-r.Context().Done():
+				return
+			}
+		}
+	}))
+	defer upstream.Close()
+	trust := x509.NewCertPool()
+	trust.AddCert(upstream.Certificate())
+	h := newHarness(t, hostPort(t, upstream.URL), trust)
+	h.store.Apply(egress.Map{Principal: "sandbox:sbx_a", Version: 1, Credential: "c", Mode: v1.EgressAllowlist, Allow: []string{"api.example.com"}})
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.reverse.URL+"/api.example.com/stream", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set(egress.CredentialHeader, "c")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("the head of an open answer did not arrive: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	next <- struct{}{}
+	for _, want := range []string{"data: one\n\n", "data: two\n\n"} {
+		got := make([]byte, len(want))
+		if _, err = io.ReadFull(resp.Body, got); err != nil || string(got) != want {
+			t.Fatalf("the open answer read %q, %v, want %q", got, err, want)
+		}
+		next <- struct{}{}
+	}
+	if rest, err := io.ReadAll(resp.Body); err != nil || len(rest) != 0 {
+		t.Errorf("the answer ended with %q, %v", rest, err)
+	}
+	if r := waitForRecords(t, h, 1)[0]; r.BytesIn != 22 {
+		t.Errorf("the record counts %d bytes, want 22", r.BytesIn)
+	}
+}
+
 // TestTheReverseDoorReadsAPort: a destination written with a port on the
 // reverse door is decided by its host, refused before any dial where that
 // host is an address no boundary admits, and dialed and filed at the port

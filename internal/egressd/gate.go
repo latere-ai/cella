@@ -350,11 +350,28 @@ func (g *gate) ServeReverse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	copied, _ := io.Copy(w, resp.Body)
+	flush := http.NewResponseController(w)
+	_ = flush.Flush() // a connection that cannot is one the copy fails on
+	copied, _ := io.Copy(flushed{w, flush}, resp.Body)
 	rec.Status = resp.StatusCode
 	rec.BytesIn = copied
 	rec.DurationMS = g.now().Sub(started).Milliseconds()
 	g.record(rec)
+}
+
+// flushed passes each write on at once, so an answer the upstream streams,
+// such as server-sent events, reaches the client as it comes.
+type flushed struct {
+	w     io.Writer
+	flush *http.ResponseController
+}
+
+func (f flushed) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err != nil {
+		return n, err
+	}
+	return n, f.flush.Flush()
 }
 
 // upstreamRequest rebuilds the sandbox's request toward the destination and

@@ -58,6 +58,8 @@ refused before it is pushed.
 - **The gateway's reverse door takes a destination in ASCII.** An
   international name is given in its `xn--` form, and any other is refused,
   so the boundary's lists hold for every name the door dials.
+- **An answer that streams, such as server-sent events, reaches the client
+  behind the gateway's reverse door as it comes.**
 
 ## v0.26.1 - 2026-12-12
 
