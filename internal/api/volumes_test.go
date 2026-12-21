@@ -509,3 +509,20 @@ func TestVolumesRefusedWhereTheyAreNotKept(t *testing.T) {
 		t.Fatalf("the mount answered %s", body)
 	}
 }
+
+// TestAVolumeAsksForTheEnvironmentItIsMadeIn: the question of the environment's
+// use carries what serves it, as a sandbox's create does, so an authorizer
+// decides both alike.
+func TestAVolumeAsksForTheEnvironmentItIsMadeIn(t *testing.T) {
+	var modes []string
+	policy := &asked{OwnerPolicy: &auth.OwnerPolicy{DefaultEnvironment: "default"}, after: func(req authz.Request) {
+		if req.Action == authorizer.ActionEnvironmentUse {
+			modes = append(modes, req.Resource.String("mode"))
+		}
+	}}
+	f, _ := setupVolumes(t, policy)
+	f.request("PUT", "/v1/volumes/data", f.alice, volumeBody("data", "single", ""), 201)
+	if !slices.Equal(modes, []string{v1.EnvironmentInprocess}) {
+		t.Errorf("the environment's use was asked with the modes %q, want one question about an in-process one", modes)
+	}
+}

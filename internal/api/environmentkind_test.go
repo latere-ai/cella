@@ -510,6 +510,19 @@ func laptop(sandboxes int) string {
 		`"spec":{"mode":"worker","isolation":"none","capacity":{"sandboxes":%d}}}`, sandboxes)
 }
 
+// TestAnOwnerPlacesOnItsOwnEnvironment: where worker environments are owned,
+// the owner's sandbox runs on it, and another person's is refused as it is for
+// an environment that does not exist.
+func TestAnOwnerPlacesOnItsOwnEnvironment(t *testing.T) {
+	policy := &asked{OwnerPolicy: &auth.OwnerPolicy{DefaultEnvironment: "default", OwnedEnvironments: true}}
+	k := setupEnvironmentsWith(t, func(d runtime.Driver) runtime.Driver { return d }, policy)
+	k.request("PUT", "/v1/environments/laptop", k.bob, laptop(4), http.StatusCreated)
+	k.arrive(t)
+	body := `{"apiVersion":"cella.latere.ai/v1beta1","kind":"Sandbox","metadata":{"name":"mine"},"spec":{"environment":"laptop"}}`
+	k.request("PUT", "/v1/sandboxes/mine", k.bob, body, http.StatusCreated)
+	k.request("PUT", "/v1/sandboxes/mine", k.alice, body, http.StatusNotFound)
+}
+
 // TestACreateLeavesAnEnvironmentThatWasMadeMeanwhile: a caller allowed to
 // create an environment changes nothing of one somebody else made under the
 // name while that was decided.

@@ -451,6 +451,17 @@ func environmentResourceWith(obj v1.Environment, add func(*auth.Environment)) au
 	return e.Resource()
 }
 
+// placement is the environment a create names, as the question of its use
+// carries it: whose it is and what serves it, which is what tells an owner's
+// own from another's, with the isolation of the driver that would run it.
+func (h *handler) placement(name string) (authz.Resource, error) {
+	obj, err := h.Controller.GetEnvironment(name)
+	if err != nil {
+		return authz.Resource{}, err
+	}
+	return environmentResourceWith(obj, func(e *auth.Environment) { e.Isolation = h.Controller.IsolationOf(name) }), nil
+}
+
 // keyRequest is a key mint's optional body: the lifetime it asks for, a
 // duration such as 720h.
 type keyRequest struct {

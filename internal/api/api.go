@@ -532,7 +532,12 @@ func (h *handler) createNamed(w http.ResponseWriter, r *http.Request, name strin
 	// again would ask a sandbox whether it may use an environment, which is
 	// a question about a person.
 	if parent == nil {
-		envDecision, err := h.Authorizer.Lookup(r.Context(), c, requestInfo(r), authorizer.ActionEnvironmentUse, (auth.Environment{ID: obj.Spec.Environment, Name: obj.Spec.Environment, Isolation: h.Controller.IsolationOf(obj.Spec.Environment)}).Resource())
+		environment, err := h.placement(obj.Spec.Environment)
+		if err != nil {
+			respondError(w, err)
+			return
+		}
+		envDecision, err := h.Authorizer.Lookup(r.Context(), c, requestInfo(r), authorizer.ActionEnvironmentUse, environment)
 		if err == nil && envDecision.Limits.RequestsPerMinute > 0 {
 			err = &manifest.Error{Code: "capability_unsupported", Detail: "requests_per_minute limit is not implemented"}
 		}

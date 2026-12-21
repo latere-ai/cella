@@ -78,8 +78,11 @@ func (h *handler) createVolume(w http.ResponseWriter, r *http.Request, key strin
 		respondError(w, err)
 		return
 	}
-	environment := (auth.Environment{ID: obj.Spec.Environment, Name: obj.Spec.Environment,
-		Isolation: h.Controller.IsolationOf(obj.Spec.Environment)}).Resource()
+	environment, err := h.placement(obj.Spec.Environment)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 	if _, err := h.Authorizer.Lookup(r.Context(), c, requestInfo(r), authorizer.ActionEnvironmentUse, environment); err != nil {
 		respondError(w, err)
 		return
