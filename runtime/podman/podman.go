@@ -52,6 +52,7 @@ import (
 	"latere.ai/x/cella/manifest"
 	v1 "latere.ai/x/cella/manifest/v1"
 	driver "latere.ai/x/cella/runtime"
+	"latere.ai/x/cella/runtime/internal/projection"
 )
 
 // The label keys this driver stamps. Every key is under the contract's group,
@@ -678,11 +679,17 @@ func (d *Driver) edit(ctx context.Context, id string, fn func(*record) bool) err
 	if err != nil {
 		return err
 	}
-	previous := r.generation
+	previous, held := r.generation, r.env
 	if !fn(&r) && r.env == nil {
 		return nil
 	}
 	if r.env != nil {
+		if held == nil {
+			if held, err = d.readEnv(ctx, id); err != nil {
+				return err
+			}
+		}
+		r.env = projection.Carry(held, r.env)
 		// A container that is gone runs nothing the environment could
 		// reach, so the record is written without it.
 		if err := d.putEnv(ctx, id, r.env); err != nil && !errors.Is(err, driver.ErrNotFound) {

@@ -187,6 +187,35 @@ func TestTheEnvironmentOutlivesTheDriver(t *testing.T) {
 	}
 }
 
+// TestAnUpdateKeepsWhatTheDriverAdded: an update of the environment replaces
+// the workload's own variables and leaves the gateway's, the trust file's and
+// the token's as an adoption set them.
+func TestAnUpdateKeepsWhatTheDriverAdded(t *testing.T) {
+	f := newFake(t)
+	d := f.driver(t)
+	prewarmed(t, d, "sbx_pool")
+	adoption := driver.Adoption{Owner: "alice", Name: "adopted", Env: map[string]string{"GREETING": "adopted"}, Token: []byte("tok"),
+		Egress: driver.Egress{ProxyAddr: "gateway:3128", Credential: "cred", CAPEM: "-----BEGIN CERTIFICATE-----"}}
+	if err := d.Update(t.Context(), "sbx_pool", driver.Change{Adopt: &adoption}); err != nil {
+		t.Fatal(err)
+	}
+	want := keptEnv(t, f, "sbx_pool")
+	if want["HTTPS_PROXY"] == "" || want["SSL_CERT_FILE"] == "" || want[driver.TokenFileEnv] == "" {
+		t.Fatalf("the adoption set %v", want)
+	}
+	for _, changed := range []map[string]string{{"KEY": "placeholder"}, {}} {
+		if err := d.Update(t.Context(), "sbx_pool", driver.Change{Env: &changed}); err != nil {
+			t.Fatal(err)
+		}
+		delete(want, "GREETING")
+		delete(want, "KEY")
+		maps.Copy(want, changed)
+		if got := keptEnv(t, f, "sbx_pool"); !maps.Equal(got, want) {
+			t.Errorf("after an update to %v the container keeps %v, want %v", changed, got, want)
+		}
+	}
+}
+
 // TestMoveCredentialsRewritesAnOldRecord: a record an earlier version labeled
 // with the environment is read as it stands, then MoveCredentials moves the
 // values into the container and writes the next generation without them,

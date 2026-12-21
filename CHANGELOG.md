@@ -35,6 +35,9 @@ refused before it is pushed.
 - **On podman a command with a standard input or a terminal ends with its
   timeout** and when its request ends, as one without either does, though
   it prints nothing.
+- **Changing a running sandbox's secrets no longer takes its proxy, trust
+  and token variables away** on the native runtime, and on podman for a
+  sandbox taken from a warm pool.
 
 ## v0.26.1 - 2026-12-12
 

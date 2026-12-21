@@ -4,6 +4,7 @@
 package native
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,6 +77,42 @@ func TestNativeProjectsTheGateway(t *testing.T) {
 		if !strings.Contains(strings.Join(egress.ReservedEnv(), " "), key) {
 			t.Errorf("the driver set %q, which the boundary does not reserve", key)
 		}
+	}
+}
+
+// TestAnUpdateKeepsWhatTheDriverAdded: an update of the environment replaces
+// the workload's own variables and leaves the gateway's, the trust file's and
+// the token's as the create set them.
+func TestAnUpdateKeepsWhatTheDriverAdded(t *testing.T) {
+	d, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	if _, err = d.Create(t.Context(), driver.CreateSpec{
+		ID: "sbx_a", Env: map[string]string{"GREETING": "hello"}, Token: []byte("workload"),
+		Egress: driver.Egress{ProxyAddr: "127.0.0.1:3128", Credential: "abc", CAPEM: testCAPEM},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := d.load("sbx_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := rec.Env
+	if want["HTTPS_PROXY"] == "" || want["SSL_CERT_FILE"] == "" || want[driver.TokenFileEnv] == "" {
+		t.Fatalf("the create set %v", want)
+	}
+	delete(want, "GREETING")
+	want["KEY"] = "placeholder"
+	if err = d.Update(t.Context(), "sbx_a", driver.Change{Env: &map[string]string{"KEY": "placeholder"}}); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err = d.load("sbx_a"); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(rec.Env, want) {
+		t.Errorf("after the update the environment is %v, want %v", rec.Env, want)
 	}
 }
 

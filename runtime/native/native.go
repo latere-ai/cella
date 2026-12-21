@@ -19,6 +19,7 @@ import (
 	"time"
 
 	driver "latere.ai/x/cella/runtime"
+	"latere.ai/x/cella/runtime/internal/projection"
 )
 
 type record struct {
@@ -396,7 +397,7 @@ func (d *Driver) Update(ctx context.Context, id string, c driver.Change) error {
 			r.State.Labels = maps.Clone(*c.Labels)
 		}
 		if c.Env != nil {
-			r.Env = maps.Clone(*c.Env)
+			r.Env = projection.Carry(r.Env, *c.Env)
 		}
 		// The re-projection is the same write the create made, so a
 		// sandbox that carried no token takes one here and its
