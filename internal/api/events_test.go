@@ -310,6 +310,26 @@ func TestARecordOutlivesItsRequest(t *testing.T) {
 	}
 }
 
+// TestAnEnvironmentsRecordOutlivesItsRequest: a key minted or revoked is
+// journaled whether or not the caller waited for the answer.
+func TestAnEnvironmentsRecordOutlivesItsRequest(t *testing.T) {
+	s, err := memory.Open(memory.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	h := &handler{Events: events.NewEmitter(store.EventJournal(s, store.Delivered), slog.New(slog.DiscardHandler))}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r := httptest.NewRequest("POST", "/v1/environments/laptop/keys", nil).WithContext(ctx)
+	h.journal(r, v1.Environment{Metadata: v1.Metadata{Name: "laptop"}}, events.TypeEnvironmentKeyed, events.Environment{JTI: "key-1"})
+
+	got := (&recorded{fixture: &fixture{t: t}, store: s}).records("laptop")
+	if len(got) != 1 || got[0].Type != events.TypeEnvironmentKeyed {
+		t.Fatalf("the journal holds %+v, want the one record of the key", got)
+	}
+}
+
 // TestNoContentInOperationRecords: the three canaries of design 009 reach no
 // record of a whole session, whichever route carried them.
 func TestNoContentInOperationRecords(t *testing.T) {

@@ -526,8 +526,9 @@ func (h *handler) revokeAll(r *http.Request, obj v1.Environment) error {
 	}
 }
 
-// journal records one act on an environment. A control plane with no emitter
-// records nothing, which is the same rule every other route follows.
+// journal records one act on an environment, on a context of its own as emit
+// does. A control plane with no emitter records nothing, which is the same
+// rule every other route follows.
 func (h *handler) journal(r *http.Request, obj v1.Environment, kind events.Type, payload events.Environment) {
 	if h.Events == nil {
 		return
@@ -539,5 +540,7 @@ func (h *handler) journal(r *http.Request, obj v1.Environment, kind events.Type,
 			"type", kind, "environment", obj.Metadata.Name, "error", err)
 		return
 	}
-	h.Events.Write(r.Context(), record)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), journalTimeout)
+	defer cancel()
+	h.Events.Write(ctx, record)
 }
