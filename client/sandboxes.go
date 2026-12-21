@@ -139,6 +139,9 @@ func createQuery(opts []CreateOption) url.Values {
 // answer is the sandbox as soon as it is recorded, Pending, unless Wait asks
 // for it held.
 func (c *Client) CreateSandbox(ctx context.Context, m Manifest, opts ...CreateOption) (v1.Sandbox, []byte, error) {
+	if len(opts) > 0 {
+		c = c.held()
+	}
 	raw, err := c.send(ctx, http.MethodPost, KindSandbox.Path(), createQuery(opts), m.Body, m.mediaType())
 	return decodeInto[v1.Sandbox](raw, err)
 }
@@ -148,7 +151,7 @@ func (c *Client) CreateSandbox(ctx context.Context, m Manifest, opts ...CreateOp
 // no sandbox takes the name; one that names another is refused. A create
 // answers as CreateSandbox does.
 func (c *Client) ApplySandbox(ctx context.Context, name string, m Manifest, opts ...CreateOption) (v1.Sandbox, []byte, error) {
-	raw, err := c.send(ctx, http.MethodPut, KindSandbox.item(name), createQuery(opts), m.Body, m.mediaType())
+	raw, err := c.held().send(ctx, http.MethodPut, KindSandbox.item(name), createQuery(opts), m.Body, m.mediaType())
 	return decodeInto[v1.Sandbox](raw, err)
 }
 
@@ -177,7 +180,7 @@ func (c *Client) ListAs(ctx context.Context, kind Kind, o ListOptions, accept st
 // Delete removes one object of a kind. The body is the object as the API
 // answered, which a sandbox's delete carries in every phase.
 func (c *Client) Delete(ctx context.Context, kind Kind, ref string) ([]byte, error) {
-	return c.send(ctx, http.MethodDelete, kind.item(ref), nil, nil, "")
+	return c.held().send(ctx, http.MethodDelete, kind.item(ref), nil, nil, "")
 }
 
 // StartSandbox starts a stopped sandbox, or a failed one whose workload ran
@@ -194,7 +197,7 @@ func (c *Client) StopSandbox(ctx context.Context, ref string) (v1.Sandbox, []byt
 
 // act runs one verb of a sandbox.
 func (c *Client) act(ctx context.Context, ref, verb string) (v1.Sandbox, []byte, error) {
-	raw, err := c.send(ctx, http.MethodPost, KindSandbox.item(ref)+"/"+verb, nil, nil, "")
+	raw, err := c.held().send(ctx, http.MethodPost, KindSandbox.item(ref)+"/"+verb, nil, nil, "")
 	return decodeInto[v1.Sandbox](raw, err)
 }
 
@@ -287,7 +290,7 @@ func (c *Client) Exec(ctx context.Context, ref string, req ExecRequest) (ExecRes
 		return ExecResult{}, nil, err
 	}
 	q := url.Values{"wait": []string{"1"}}
-	raw, err := c.send(ctx, http.MethodPost, KindSandbox.item(ref)+"/exec", q, body, "application/json")
+	raw, err := c.held().send(ctx, http.MethodPost, KindSandbox.item(ref)+"/exec", q, body, "application/json")
 	return decodeInto[ExecResult](raw, err)
 }
 

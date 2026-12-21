@@ -870,3 +870,46 @@ func TestVolumesListLikeSandboxesDo(t *testing.T) {
 		t.Fatalf("the list called %s?%s", seen.Path, seen.Query.Encode())
 	}
 }
+
+// TestAHeldCallOutlivesTheFirstByteDeadline: the calls the server answers when
+// the work is done wait for it, and a read still gives up on a server that
+// says nothing.
+func TestAHeldCallOutlivesTheFirstByteDeadline(t *testing.T) {
+	client.ShortenFirstByte(t, 50*time.Millisecond)
+	f := newFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/exec") {
+			_, _ = io.WriteString(w, `{"exitCode":0,"stdout":"","stderr":"","truncated":false,"durationMs":250}`)
+			return
+		}
+		writeObject(w, http.StatusOK, "work", "sbx_1")
+	})
+	c := f.client(client.Config{})
+	manifest := client.JSON([]byte(`{}`))
+	for name, call := range map[string]func() error{
+		"exec": func() error {
+			_, _, err := c.Exec(t.Context(), "work", client.ExecRequest{Command: []string{"sleep", "12"}})
+			return err
+		},
+		"create": func() error {
+			_, _, err := c.CreateSandbox(t.Context(), manifest, client.Wait(0))
+			return err
+		},
+		"apply":  func() error { _, _, err := c.ApplySandbox(t.Context(), "work", manifest); return err },
+		"start":  func() error { _, _, err := c.StartSandbox(t.Context(), "work"); return err },
+		"stop":   func() error { _, _, err := c.StopSandbox(t.Context(), "work"); return err },
+		"delete": func() error { _, err := c.Delete(t.Context(), client.KindSandbox, "work"); return err },
+	} {
+		if err := call(); err != nil {
+			t.Errorf("%s: %v, want the answer that came when the work was done", name, err)
+		}
+	}
+	var away *client.Unreachable
+	if _, _, err := c.GetSandbox(t.Context(), "work"); !errors.As(err, &away) {
+		t.Errorf("a read of a silent server answered %v, want it unreachable", err)
+	}
+}

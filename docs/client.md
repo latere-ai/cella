@@ -84,6 +84,11 @@ wraps the body in a way that makes a socket impossible to write to, and a
 socket call fails with a message saying so. Put a deadline on the call's
 context instead.
 
+The package's own transport gives up on a read that gets no answer in ten
+seconds. `Exec`, `StartSandbox`, `StopSandbox`, `Delete`, `ApplySandbox` and
+a `CreateSandbox` with `Wait` are answered when the work is done, so they
+wait as long as the call's context allows.
+
 The package's own transport reads no proxy variable. A sandbox reaches its
 control plane directly, not through its egress gateway. On Kubernetes,
 once sandboxes are confined to the gateway, a sandbox does not reach the

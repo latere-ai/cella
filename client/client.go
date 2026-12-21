@@ -42,8 +42,10 @@ const DefaultUserAgent = "cella-client"
 // firstByteTimeout is design 011's one deadline: ten seconds to the first
 // response byte and none on the stream that follows. It is expressed as
 // Transport.ResponseHeaderTimeout, which starts after the request body is
-// written, so an upload of any size is not cut short by it.
-const firstByteTimeout = 10 * time.Second
+// written, so an upload of any size is not cut short by it. A call the server
+// answers once the work is done has none; see held. It is a variable for the
+// tests alone.
+var firstByteTimeout = 10 * time.Second
 
 // dialTimeout bounds reaching the address before any status exists.
 const dialTimeout = 10 * time.Second
@@ -87,10 +89,12 @@ type Config struct {
 
 // Client speaks /v1. It is safe for concurrent use.
 type Client struct {
-	base  *url.URL
-	http  *http.Client
-	token TokenSource
-	agent string
+	base *url.URL
+	http *http.Client
+	// patient carries the calls of held.
+	patient *http.Client
+	token   TokenSource
+	agent   string
 }
 
 // New builds a client. It refuses a configuration with no address or with an
@@ -109,15 +113,27 @@ func New(cfg Config) (*Client, error) {
 			"and CELLA_INSECURE_CONTROL_PLANE=1 is the explicit consent", cfg.URL)
 	}
 	base.Path = strings.TrimSuffix(base.Path, "/")
-	carrier := cfg.HTTPClient
+	carrier, patient := cfg.HTTPClient, cfg.HTTPClient
 	if carrier == nil {
-		carrier = &http.Client{Transport: transport(cfg.RootCAs)}
+		carrier = &http.Client{Transport: transport(cfg.RootCAs, firstByteTimeout)}
+		patient = &http.Client{Transport: transport(cfg.RootCAs, 0)}
 	}
 	agent := cfg.UserAgent
 	if agent == "" {
 		agent = DefaultUserAgent
 	}
-	return &Client{base: base, http: carrier, token: cfg.Token, agent: agent}, nil
+	return &Client{base: base, http: carrier, patient: patient, token: cfg.Token, agent: agent}, nil
+}
+
+// held is the client for a call the server answers when the work is done: a
+// command, a start, a stop, a delete, an apply, and a create that waits. It
+// sets no deadline to the first byte, because the work takes as long as it
+// takes and a client that left would lose the answer. The caller's context
+// bounds the call.
+func (c *Client) held() *Client {
+	h := *c
+	h.http = c.patient
+	return &h
 }
 
 // isLoopbackHost mirrors the rule the worker and the gateway hold their own
@@ -132,14 +148,15 @@ func isLoopbackHost(host string) bool {
 // the driver's own rule and not through the egress gateway, whose map has no
 // entry for the control plane (design 018). HTTP/2 is not attempted; an
 // upgrade is an HTTP/1.1 exchange, and a connection that negotiated h2 would
-// leave nothing to upgrade.
-func transport(roots *x509.CertPool) *http.Transport {
+// leave nothing to upgrade. firstByte bounds the wait for a status, and zero
+// does not.
+func transport(roots *x509.CertPool, firstByte time.Duration) *http.Transport {
 	return &http.Transport{
 		Proxy:                 nil,
 		DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext,
 		TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout:   dialTimeout,
-		ResponseHeaderTimeout: firstByteTimeout,
+		ResponseHeaderTimeout: firstByte,
 		ForceAttemptHTTP2:     false,
 	}
 }

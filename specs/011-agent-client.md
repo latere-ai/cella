@@ -198,7 +198,9 @@ write each line as it arrives. Nothing is buffered beyond one frame.
 ### Client policy
 
 No retry, ever: a caller that wants one has the exit code. A 10 second
-deadline to the first response byte, none on a stream. Every request
+deadline to the first response byte, none on a stream, and none on a call
+the server answers when the work is done: a command, a start, a stop, a
+delete, an apply, and a create that waits. Every request
 carries a fresh `X-Request-Id`, printed under `-v`, and
 `User-Agent: cella/<version>`. `RateLimit-Remaining` is not read;
 `Retry-After` is reported. On `unsupported_version` the refusal line is
