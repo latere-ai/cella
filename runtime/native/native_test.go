@@ -263,6 +263,71 @@ func TestExecutionTimeoutAndStop(t *testing.T) {
 	}
 }
 
+// TestOutputOutlivesItsCommand: a command finishes whether or not its output
+// is read, and what it wrote is there for a reader that comes later. A process
+// it left behind ends with it.
+func TestOutputOutlivesItsCommand(t *testing.T) {
+	d, _ := fresh(t)
+	create(t, d, "one")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	for _, tc := range []struct {
+		script string
+		size   int
+		code   int
+	}{
+		{"head -c 10000 /dev/zero; exit 3", 10000, 3},
+		{"sleep 60 & head -c 10000 /dev/zero", 10000, 0},
+		{"sleep 60 & head -c 10000 /dev/zero >&2; exit 4", 0, 4},
+	} {
+		e, err := d.Exec(ctx, "one", driver.ExecRequest{Command: []string{"sh", "-c", tc.script}})
+		check(t, err)
+		if code, err := e.Wait(ctx); err != nil || code != tc.code {
+			t.Errorf("%q ended with %d, %v; want %d", tc.script, code, err, tc.code)
+		}
+		out, err := io.ReadAll(e.Stdout())
+		if err != nil || len(out) != tc.size {
+			t.Errorf("%q left %d bytes to read, %v; want %d", tc.script, len(out), err, tc.size)
+		}
+		stderr, err := io.ReadAll(e.Stderr())
+		if err != nil || len(out)+len(stderr) != 10000 {
+			t.Errorf("%q left %d bytes on standard error, %v", tc.script, len(stderr), err)
+		}
+		check(t, e.Close())
+	}
+}
+
+// TestAHeldStreamEndsWithItsCommand: a process outside the command's group
+// that keeps the stream open does not keep its reader.
+func TestAHeldStreamEndsWithItsCommand(t *testing.T) {
+	r, w, err := os.Pipe()
+	check(t, err)
+	defer func() { _ = w.Close() }()
+	done := make(chan struct{})
+	o := &output{File: r, done: done}
+	defer func() { _ = o.Close() }()
+	read := make(chan string, 1)
+	go func() {
+		out, err := io.ReadAll(o)
+		if err != nil {
+			t.Error(err)
+		}
+		read <- string(out)
+	}()
+	_, err = io.WriteString(w, "written before")
+	check(t, err)
+	close(done)
+	o.wake()
+	select {
+	case got := <-read:
+		if got != "written before" {
+			t.Errorf("the reader has %q", got)
+		}
+	case <-time.After(10 * quietAfter):
+		t.Error("the reader still waits for a command that finished")
+	}
+}
+
 // A stopped/deleted workspace must not be reported complete while a managed
 // process can still mutate it. A controlled reap makes this regression repeatable.
 func TestLifecycleWaitsForReap(t *testing.T) {

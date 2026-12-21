@@ -87,6 +87,9 @@ refused before it is pushed.
   container, in a file only the sandbox's user reads. The sandbox's main
   process has them from its next start, as before, and so does a sandbox
   that was taken before this release.
+- **A command's output on the native runtime waits for its reader.** What a
+  finished command wrote is there however late it is read, and a command
+  that leaves a process in the background ends without an error.
 
 ## v0.26.1 - 2026-12-12
 
