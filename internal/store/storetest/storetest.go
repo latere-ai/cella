@@ -64,6 +64,7 @@ var cases = []struct {
 	{"Journal", journal},
 	{"Follow", follow},
 	{"Sequence", sequence},
+	{"Appends", appends},
 	{"Delivery", delivery},
 	{"Leases", leases},
 	{"Revocations", revocations},
@@ -726,6 +727,47 @@ func sequence(t TB, open Opener) {
 	if seq != 3 {
 		t.Errorf("the append after a prune took the sequence %d, want 3", seq)
 	}
+}
+
+// appends: records of one object written at once from many transactions each
+// commit, and their sequence has no gap and no repeat.
+func appends(t TB, open Opener) {
+	s := opened(t, open, Key)
+	ctx := context.Background()
+	const writers, each = 8, 5
+	failed := make(chan error, writers*each)
+	var wg sync.WaitGroup
+	for range writers {
+		wg.Go(func() {
+			for range each {
+				failed <- s.Tx(ctx, func(tx store.Tx) error {
+					_, err := tx.Journal().Append(ctx, store.Event{ObjectID: "sbx_a", Type: "sandbox.exec"})
+					return err
+				})
+			}
+		})
+	}
+	wg.Wait()
+	close(failed)
+	for err := range failed {
+		if err != nil {
+			t.Errorf("one of %d concurrent appends: %v", writers*each, err)
+		}
+	}
+	with(t, s, func(tx store.Tx) error {
+		held, err := tx.Journal().After(ctx, "sbx_a", 0, writers*each+1)
+		if err != nil {
+			return err
+		}
+		want := make([]int64, writers*each)
+		for i := range want {
+			want[i] = int64(i + 1)
+		}
+		if got := seqs(held); !slices.Equal(got, want) {
+			t.Errorf("the object holds the sequences %v, want 1 to %d", got, writers*each)
+		}
+		return nil
+	})
 }
 
 // seqs is the sequence of each row, in order.

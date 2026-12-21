@@ -446,6 +446,12 @@ func (x journal) Append(ctx context.Context, e store.Event) (int64, error) {
 	if err := store.DeliveryTable.CheckStart(store.DeliveryOf(e)); err != nil {
 		return 0, fmt.Errorf("store: appending to the journal: %w", err)
 	}
+	// The next sequence is read from the rows the object has, so two appends
+	// of one object take turns: each holds the object's lock until its
+	// transaction ends, and the statement after it sees what the other wrote.
+	if _, err := x.q.Exec(ctx, `select pg_advisory_xact_lock(hashtextextended($1::text, 0))`, e.ObjectID); err != nil {
+		return 0, fmt.Errorf("store: waiting to append to the journal: %w", err)
+	}
 	var seq int64
 	err := x.q.QueryRow(ctx, `insert into events (id, object_id, seq, type, at, payload, acked_at)
 		select $1, $2, coalesce(max(seq), 0) + 1, $3, $4, $5, $6 from events where object_id = $2
