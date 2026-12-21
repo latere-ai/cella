@@ -210,9 +210,9 @@ func (d *Driver) Delete(ctx context.Context, id string) error {
 	return d.remove(ctx, id)
 }
 
-// remove is Delete without the id check: the Pod, then the claim, each waited
-// out. The order matters, since a claim in use by a Pod stays terminating
-// until the Pod is gone.
+// remove is Delete without the id check: the Pod and any helper of a transfer,
+// then the claim, each waited out. The order matters, since a claim in use by
+// a Pod stays terminating until the Pod is gone.
 func (d *Driver) remove(ctx context.Context, id string) error {
 	// The membership is read before the claim that carries it goes, because
 	// the last-member rule counts what the cluster still holds.
@@ -221,6 +221,9 @@ func (d *Driver) remove(ctx context.Context, id string) error {
 		mesh = state.MeshID
 	}
 	if err := d.deletePod(ctx, id); err != nil {
+		return err
+	}
+	if err := d.deleteHelpers(ctx, id); err != nil {
 		return err
 	}
 	if err := d.deleteToken(ctx, id); err != nil {

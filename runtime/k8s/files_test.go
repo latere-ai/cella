@@ -285,6 +285,9 @@ func TestHelperPodCarriesTheBaselineAndNoIdentity(t *testing.T) {
 	if !reflect.DeepEqual(helper.Spec.Containers[0].Command, keepAlive) || helper.Spec.Containers[0].Env != nil {
 		t.Fatalf("helper container %+v", helper.Spec.Containers[0])
 	}
+	if life := helper.Spec.ActiveDeadlineSeconds; life == nil || *life != int64(helperLife/time.Second) {
+		t.Fatalf("the cluster ends the helper after %v seconds, want %v", life, helperLife)
+	}
 	if *helper.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem != true {
 		t.Fatal("the helper does not carry the baseline")
 	}
@@ -309,6 +312,56 @@ func TestHelperPodReplacesOneLeftBehind(t *testing.T) {
 	}
 	if _, err := h.cs.CoreV1().Pods(namespace).Get(t.Context(), leftover.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("the helper survived: %v", err)
+	}
+}
+
+// helpers names the helper Pods the cluster holds for a sandbox.
+func (h *harness) helpers(t *testing.T, id string) []string {
+	t.Helper()
+	pods, err := h.cs.CoreV1().Pods(namespace).List(t.Context(), metav1.ListOptions{LabelSelector: labelHelper + "=" + id})
+	if err != nil {
+		t.Error(err)
+		return nil
+	}
+	var names []string
+	for _, p := range pods.Items {
+		names = append(names, p.Name)
+	}
+	return names
+}
+
+// leaveHelper creates the helper Pod of a transfer whose control plane went
+// away, under a name of an earlier version.
+func (h *harness) leaveHelper(t *testing.T, id string) {
+	t.Helper()
+	pod := podWith(objectName(id)+"-files", corev1.PodStatus{Phase: corev1.PodRunning})
+	pod.Labels = map[string]string{labelManagedBy: managedValue, labelHelper: id, labelSandbox: id}
+	if _, err := h.cs.CoreV1().Pods(namespace).Create(t.Context(), pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDeleteTakesAHelperLeftBehind: a sandbox's deletion leaves no Pod that
+// mounts its claim, the claim's own deletion waiting for them.
+func TestDeleteTakesAHelperLeftBehind(t *testing.T) {
+	h := newHarness(t)
+	const id = "sbx_orphan"
+	h.created(t, spec(id))
+	if err := h.Stop(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	h.leaveHelper(t, id)
+	var o order
+	o.watch(h)
+	if err := h.Delete(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	helper, claim := o.index("delete pods "+objectName(id)+"-files"), o.index("delete persistentvolumeclaims "+objectName(id))
+	if helper < 0 || claim < 0 || helper > claim {
+		t.Errorf("the writes were %v; the helper goes before the claim it mounts", o.writes)
+	}
+	if left := h.helpers(t, id); len(left) != 0 {
+		t.Errorf("the sandbox is deleted and %v still runs", left)
 	}
 }
 

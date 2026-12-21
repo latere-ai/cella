@@ -76,6 +76,10 @@ refused before it is pushed.
 - **A device keeps its sessions when its key is replaced.** Once the
   control plane has refused a key and another is in use, the expiry of the
   first one restarts nothing.
+- **Deleting a stopped sandbox on Kubernetes takes its file helper along.**
+  A helper Pod left behind by a control plane that went away in the middle
+  of a file operation goes before the sandbox's volume, and the cluster ends
+  one by itself after 6 hours.
 
 ## v0.26.1 - 2026-12-12
 

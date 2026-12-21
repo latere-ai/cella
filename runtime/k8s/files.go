@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,11 @@ const MaxArchiveBytes int64 = 256 << 20
 // sandbox. It is not the sandbox's id label, so a helper is never mistaken for
 // the sandbox's own Pod.
 const labelHelper = prefix + "helper-of"
+
+// helperLife is when the cluster ends a helper Pod by itself: past any
+// transfer, and the bound on one whose control plane went away before it
+// deleted it.
+const helperLife = 6 * time.Hour
 
 // tailBytes is how much of a failed transfer's diagnostic output is kept.
 const tailBytes = 2048
@@ -179,7 +185,9 @@ func (d *Driver) transferPod(ctx context.Context, id string, spec driver.CreateS
 	}
 	release := func() {
 		clean := context.WithoutCancel(ctx)
-		_ = d.deletePodNamed(clean, helper.Name)
+		if err := d.deletePodNamed(clean, helper.Name); err != nil {
+			slog.WarnContext(clean, "the helper pod of a file transfer was not deleted", "sandbox", id, "pod", helper.Name, "error", err)
+		}
 	}
 	if _, err := d.cs.CoreV1().Pods(d.opts.Namespace).Create(ctx, helper, metav1.CreateOptions{}); err != nil {
 		if !apierrors.IsAlreadyExists(err) {
@@ -199,6 +207,20 @@ func (d *Driver) transferPod(ctx context.Context, id string, spec driver.CreateS
 		return "", nil, err
 	}
 	return helper.Name, release, nil
+}
+
+// deleteHelpers deletes every helper Pod of the sandbox, whatever its name.
+func (d *Driver) deleteHelpers(ctx context.Context, id string) error {
+	helpers, err := d.cs.CoreV1().Pods(d.opts.Namespace).List(ctx, metav1.ListOptions{LabelSelector: labelHelper + "=" + id})
+	if err != nil {
+		return fmt.Errorf("helper pod list: %w", err)
+	}
+	for i := range helpers.Items {
+		if err := d.deletePodNamed(ctx, helpers.Items[i].Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // helperPod renders the transfer Pod: the sandbox's image and baseline, its
@@ -221,6 +243,8 @@ func (d *Driver) helperPod(id string, spec driver.CreateSpec) (*corev1.Pod, erro
 	pod.Name = objectName(id) + "-files"
 	pod.Labels = map[string]string{labelManagedBy: managedValue, labelHelper: id, labelSandbox: id}
 	pod.Annotations = map[string]string{annOwner: spec.Owner, annImage: spec.Image}
+	life := int64(helperLife / time.Second)
+	pod.Spec.ActiveDeadlineSeconds = &life
 	pod.Spec.Containers[0].Command = keepAlive
 	pod.Spec.Containers[0].Args = nil
 	pod.Spec.Containers[0].Env = nil
