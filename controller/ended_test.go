@@ -298,7 +298,8 @@ func TestAPreemptionWhoseWriteWasLostIsFinished(t *testing.T) {
 
 // TestAFailedSandboxKeepsAnIdentityItCanStartWith: a sandbox whose main
 // process failed is started again on its workspace, so its token is renewed
-// while its runtime holds it, as a stopped one's is.
+// while its runtime holds it, as a stopped one's is. One recovery gave up on
+// takes no start, and its token is left to expire.
 func TestAFailedSandboxKeepsAnIdentityItCanStartWith(t *testing.T) {
 	c, d, clock, _ := withTokens(t, 3*time.Hour, Options{})
 	id := created(t, c, "work").Status.ID
@@ -312,6 +313,16 @@ func TestAFailedSandboxKeepsAnIdentityItCanStartWith(t *testing.T) {
 	reap(t, c, 1)
 	if got := d.tokenOf(id); got != "token-jti-2" {
 		t.Fatalf("a failed sandbox holds %q past two thirds of its lifetime, want the renewed token", got)
+	}
+	c.mu.Lock()
+	given := c.objects[id]
+	given.Status.Reason = ReasonRecoveryExhausted
+	c.objects[id] = given
+	c.mu.Unlock()
+	clock.Advance(2 * time.Hour)
+	reap(t, c, 1)
+	if got := d.tokenOf(id); got != "token-jti-2" {
+		t.Fatalf("a sandbox no start takes was given %q", got)
 	}
 }
 

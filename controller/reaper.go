@@ -360,7 +360,7 @@ func (c *Controller) enforceToken(ctx context.Context, state driver.State, now t
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	obj, tracked := c.objects[state.ID]
-	if !tracked || !rotatable(obj.Status.Phase) {
+	if !tracked || !rotatable(obj.Status) {
 		return false, nil
 	}
 	// A create the loop has not settled holds the identity it was just
@@ -375,15 +375,17 @@ func (c *Controller) enforceToken(ctx context.Context, state driver.State, now t
 	return true, c.rotateLocked(ctx, obj)
 }
 
-// rotatable reports whether a sandbox in this phase is one whose identity is
-// renewed. A stopped sandbox is, and so is a failed one its driver holds: its
-// files and its record are intact, it starts again with what it holds, and a
-// token that expired meanwhile would leave it unable to call back.
-func rotatable(phase v1.SandboxPhase) bool {
-	switch phase {
+// rotatable reports whether a sandbox its driver holds is one whose identity
+// is renewed. A stopped sandbox is, and so is a failed one a start would take:
+// its files and its record are intact, it starts again with what it holds, and
+// a token that expired meanwhile would leave it unable to call back.
+func rotatable(status v1.SandboxStatus) bool {
+	switch status.Phase {
 	case PhaseDeleting, PhaseLost, PhaseRecovering:
 		return false
-	case driver.Pending, PhaseQueued, PhaseStarting, driver.Running, PhaseStopping, driver.Stopped, PhaseFailed:
+	case PhaseFailed:
+		return restartable(status, true) == nil
+	case driver.Pending, PhaseQueued, PhaseStarting, driver.Running, PhaseStopping, driver.Stopped:
 		return true
 	}
 	return true
