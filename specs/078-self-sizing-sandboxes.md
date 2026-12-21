@@ -528,7 +528,10 @@ is stored, so a restart of the control plane does not repeat the
 event. A sandbox killed for memory at its ceiling is `Failed` with
 `OOMKilled`, as it is without `max`, and the control plane neither
 moves nor resizes it: a client starts it at the size it holds, or
-raises the ceiling.
+raises the ceiling. Such an update is the sandbox's start: where the
+record says `Failed` it is held to the owner's count as a start is,
+refused with `quota_exceeded` and nothing changed where the owner has no
+slot left, and it records `sandbox.started`.
 
 ### Events
 

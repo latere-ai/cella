@@ -25,7 +25,7 @@ func TestUpdateReplacesTheSpecificationAndKeepsTheStatus(t *testing.T) {
 	next.Status = created.Status
 	next.Metadata.Labels = map[string]string{"team": "research"}
 	next.Spec.Network.Egress.AllowedHosts = []string{"api.example.com", "pypi.org"}
-	updated, err := c.Update(t.Context(), next)
+	updated, err := c.Update(t.Context(), next, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestUpdateOfAnObjectThatIsNotThere(t *testing.T) {
 	c := openController(t, Options{Driver: &gatewayDriver{modes: []v1.EgressMode{v1.EgressOpen}}})
 	obj := workspace()
 	obj.Status.ID = "sbx_01j0000000000000000000000"
-	if _, err := c.Update(t.Context(), obj); !errors.Is(err, ErrNotFound) {
+	if _, err := c.Update(t.Context(), obj, 0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the update answered %v", err)
 	}
 }
@@ -88,7 +88,7 @@ func TestUpdateWhoseBoundaryNoGatewayWillHold(t *testing.T) {
 	next := bounded()
 	next.Status = created.Status
 	next.Spec.Network.Egress.AllowedHosts = []string{"elsewhere.example.com"}
-	if _, err := c.Update(t.Context(), next); err == nil {
+	if _, err := c.Update(t.Context(), next, 0); err == nil {
 		t.Fatal("an update whose map no gateway held was accepted")
 	}
 	read, err := c.Get(t.Context(), created.Status.ID, "alice")

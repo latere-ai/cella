@@ -440,7 +440,7 @@ func TestASecretMountedByAnUpdateReachesTheNextStart(t *testing.T) {
 
 	next := obj
 	next.Spec.Secrets = []v1.SecretMount{{Name: "models", Env: "ANTHROPIC_API_KEY"}}
-	if _, err = c.Update(ctx, next); err != nil {
+	if _, err = c.Update(ctx, next, 0); err != nil {
 		t.Fatal(err)
 	}
 	m := lastMap(t, gw, obj.Status.ID)
@@ -455,7 +455,7 @@ func TestASecretMountedByAnUpdateReachesTheNextStart(t *testing.T) {
 		t.Fatalf("the environment handed to the driver is %v, the map's placeholder %q", envs[0], m.Entries[0].Placeholder)
 	}
 
-	if _, err = c.Update(ctx, next); err != nil {
+	if _, err = c.Update(ctx, next, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(d.envChanges()); got != 1 {
@@ -551,7 +551,7 @@ func TestAnEnvironmentTheDriverMissedIsHandedAgain(t *testing.T) {
 	next.Spec.Secrets = []v1.SecretMount{{Name: "models", Env: "ANTHROPIC_API_KEY"}}
 
 	d.failUpdates(errors.New("the worker is not there"))
-	if _, err = c.Update(ctx, next); err != nil {
+	if _, err = c.Update(ctx, next, 0); err != nil {
 		t.Fatalf("an apply failed on the environment alone: %v", err)
 	}
 	if got := len(d.envChanges()); got != 0 {
@@ -560,7 +560,7 @@ func TestAnEnvironmentTheDriverMissedIsHandedAgain(t *testing.T) {
 
 	d.failUpdates(nil)
 	for range 2 {
-		if _, err = c.Update(ctx, next); err != nil {
+		if _, err = c.Update(ctx, next, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -624,7 +624,7 @@ func TestAnUpdateThatFailsAfterItsPushPutsTheBoundaryBack(t *testing.T) {
 	next := created
 	next.Spec.Secrets = nil
 	next.Spec.Resources.CPU = "750m"
-	if _, err = c.Update(ctx, next); err == nil {
+	if _, err = c.Update(ctx, next, 0); err == nil {
 		t.Fatal("an update the driver refused was accepted")
 	}
 	var versions []int64
@@ -649,7 +649,7 @@ func TestAnUpdateThatFailsAfterItsPushPutsTheBoundaryBack(t *testing.T) {
 	}
 
 	d.failUpdates(nil)
-	if _, err = c.Update(ctx, read); err != nil {
+	if _, err = c.Update(ctx, read, 0); err != nil {
 		t.Fatal(err)
 	}
 	if after := lastMap(t, gw, created.Status.ID); after.Version <= m.Version || after.Entries[0].Placeholder != held {

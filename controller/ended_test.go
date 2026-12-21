@@ -281,3 +281,56 @@ func TestAFailedSandboxKeepsAnIdentityItCanStartWith(t *testing.T) {
 		t.Fatalf("a failed sandbox holds %q past two thirds of its lifetime, want the renewed token", got)
 	}
 }
+
+// TestRaisingTheCeilingOfAnEndedSandboxIsItsStart: a sandbox killed at its
+// memory ceiling gives back its owner's slot, so an update that gives it room
+// to run again is refused where the owner has none left, with nothing
+// changed. One that is taken holds the slot from then on and leaves the
+// started record a start leaves. An update that starts nothing is not held to
+// the count.
+func TestRaisingTheCeilingOfAnEndedSandboxIsItsStart(t *testing.T) {
+	c, d, events, id := sizedController(t, v1.ResourceMax{Memory: "256Mi"})
+	d.kill(id)
+	reap(t, c, 1)
+	started := len(events.of(MutationStarted))
+	other := workspace()
+	other.Metadata.Name = "other"
+	second, err := realized(t.Context(), c, other, "alice", 1)
+	if err != nil {
+		t.Fatalf("a sandbox beside one killed at its ceiling, under a count of one: %v", err)
+	}
+	started++
+
+	labelled := stored(t, c, id)
+	labelled.Metadata.Labels = map[string]string{"kept": "yes"}
+	if _, err := c.Update(t.Context(), labelled, 1); err != nil {
+		t.Fatalf("an update that starts nothing: %v", err)
+	}
+	next := stored(t, c, id)
+	next.Spec.Resources.Max.Memory = "2Gi"
+	if _, err := c.Update(t.Context(), next, 1); !errors.Is(err, ErrQuota) {
+		t.Fatalf("an update that would start a second sandbox under a count of one: %v, want ErrQuota", err)
+	}
+	readSizes(t, c)
+	if got := stored(t, c, id); got.Spec.Resources.Max.Memory != "256Mi" || got.Status.Phase != PhaseFailed || len(d.started()) != 0 {
+		t.Fatalf("after the refusal the sandbox is %s under %s with %d starts", got.Status.Phase, got.Spec.Resources.Max.Memory, len(d.started()))
+	}
+
+	deleteSandbox(t, c, second.Status.ID)
+	if _, err := c.Update(t.Context(), next, 1); err != nil {
+		t.Fatal(err)
+	}
+	other.Metadata.Name = "third"
+	if _, err := realized(t.Context(), c, other, "alice", 1); !errors.Is(err, ErrQuota) {
+		t.Fatalf("a sandbox beside one being started again, under a count of one: %v, want ErrQuota", err)
+	}
+	reap(t, c, 1)
+	readSizes(t, c)
+	reap(t, c, 1)
+	if got := stored(t, c, id).Status; got.Phase != driver.Running || got.Resources.Memory != "768Mi" {
+		t.Fatalf("after the update the sandbox is %s at %s, want Running at 768Mi", got.Phase, got.Resources.Memory)
+	}
+	if n, f := len(events.of(MutationStarted))-started, len(events.of(MutationFailed)); n != 1 || f != 1 {
+		t.Fatalf("the update recorded %d sandbox.started and the kill %d sandbox.failed, want one of each", n, f)
+	}
+}

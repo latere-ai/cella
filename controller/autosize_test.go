@@ -1170,7 +1170,7 @@ func TestRaisingTheCeilingMakesRoomAgain(t *testing.T) {
 	}
 	next := stored(t, c, id)
 	next.Spec.Resources.Max.Memory = "2Gi"
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(d.changed()); n != 0 {
@@ -1201,14 +1201,14 @@ func TestAnUpdateOfTheCPUCeilingReachesTheDriver(t *testing.T) {
 	readSizes(t, c)
 	next := stored(t, c, id)
 	next.Metadata.Labels = map[string]string{"team": "b"}
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(d.changed()); n != 1 {
 		t.Fatalf("an update of the labels asked the driver for a size: %d changes", n)
 	}
 	next.Spec.Resources.Max.CPU = "4"
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := d.changed()
@@ -1233,7 +1233,7 @@ func TestAnUpdateOfTheCPUCeilingReachesTheDriver(t *testing.T) {
 	// The cpu ceiling removed: the limit is the cpu again.
 	next = stored(t, c, id)
 	next.Spec.Resources.Max.CPU = ""
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.changed(); got[len(got)-1].CPULimit != "500m" {
@@ -1243,7 +1243,7 @@ func TestAnUpdateOfTheCPUCeilingReachesTheDriver(t *testing.T) {
 	// taken the update: the sandbox holds it at its next start.
 	d.set2(func(d *sizeDriver) { d.refuse = errors.New("the cluster refused the resize") })
 	next.Spec.Resources.Max.CPU = "3"
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatalf("an update whose size the driver recorded was refused: %v", err)
 	}
 	if got := d.state(id).Resize; got == nil || got.Resources.CPULimit != "3" || got.Reason != driver.ResizeAtRestart {
@@ -1258,7 +1258,7 @@ func TestAnUpdateOfTheCPUCeilingReachesTheDriver(t *testing.T) {
 	// stored.
 	d.set2(func(d *sizeDriver) { d.drop = errors.New("the record could not be written") })
 	next.Spec.Resources.Max.CPU = "8"
-	if _, err := c.Update(t.Context(), next); err == nil {
+	if _, err := c.Update(t.Context(), next, 0); err == nil {
 		t.Fatal("an update whose size the driver refused was accepted")
 	}
 	if got := stored(t, c, id).Spec.Resources.Max.CPU; got != "3" {
@@ -1281,7 +1281,7 @@ func TestAnUpdateOfTheAmountResetsTheSize(t *testing.T) {
 	}
 	next := stored(t, c, id)
 	next.Spec.Resources.Memory = "2Gi"
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := d.changed()
@@ -1303,7 +1303,7 @@ func TestAnUpdateOfTheAmountResetsTheSize(t *testing.T) {
 	}
 	next = stored(t, c, id)
 	next.Spec.Resources.Memory = "512Mi"
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	readSizes(t, c)
@@ -1320,7 +1320,7 @@ func TestAnUpdateOfTheAmountResetsTheSize(t *testing.T) {
 	// The ceiling removed: no size of its own, and no condition.
 	next = stored(t, c, id)
 	next.Spec.Resources.Max = v1.ResourceMax{}
-	updated, err := c.Update(t.Context(), next)
+	updated, err := c.Update(t.Context(), next, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1333,7 +1333,7 @@ func TestAnUpdateOfTheAmountResetsTheSize(t *testing.T) {
 	// A ceiling added back gives it one again, from what the manifest asks.
 	next = stored(t, c, id)
 	next.Spec.Resources.Max = v1.ResourceMax{CPU: "1"}
-	if updated, err = c.Update(t.Context(), next); err != nil {
+	if updated, err = c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	if updated.Status.Resources != (v1.Size{CPU: "1", Memory: "512Mi", Disk: "5Gi"}) {
@@ -2511,7 +2511,7 @@ func TestRaisingTheCeilingStartsAKilledSandboxAgain(t *testing.T) {
 	}
 	next := stored(t, c, id)
 	next.Spec.Resources.Max.Memory = "2Gi"
-	if _, err := c.Update(t.Context(), next); err != nil {
+	if _, err := c.Update(t.Context(), next, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := readNow(t, c, id); got.Status.Phase != PhaseStarting || got.Status.Reason != v1.ReasonMemoryRaised {

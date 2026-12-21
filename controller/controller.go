@@ -692,8 +692,9 @@ func refused(err error) bool {
 // owner's count ceiling: every phase that runs, or that reaches running with
 // no start anyone asks for, which is the scheduler placing a queued sandbox
 // and the reaper recovering a lost one (spec 080). A stopped sandbox and a
-// failed one run nothing and go back to running only through Start, which
-// counts them then; a deleting one is on its way out. A phase
+// failed one run nothing and go back to running only through Start, or an
+// Update that gives one killed for memory room, which count them then; a
+// deleting one is on its way out. A phase
 // this list does not name takes a slot, so a driver's phase the controller
 // does not know errs toward refusing. It is not holdsCompute, which asks what
 // the environment's resources hold now.
@@ -1711,7 +1712,11 @@ func newID() string { return ids.New("sbx_") }
 // Design 003 marks every field a running sandbox would have to be recreated
 // for immutable, so the driver is called only for what it can carry: a new
 // size, and the environment when the secrets mounted changed it.
-func (c *Controller) Update(ctx context.Context, obj v1.Sandbox) (v1.Sandbox, error) {
+//
+// An update that gives a sandbox killed for memory the room to run again is
+// its start, so it is held to the owner's count ceiling, max, as Start is, and
+// takes the slot and leaves the started record in this act.
+func (c *Controller) Update(ctx context.Context, obj v1.Sandbox, max int) (v1.Sandbox, error) {
 	c.awaitGateway(ctx, obj)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1725,6 +1730,13 @@ func (c *Controller) Update(ctx context.Context, obj v1.Sandbox) (v1.Sandbox, er
 	// refusal here leaves nothing to put back.
 	if err := c.narrowingRefusal(obj); err != nil {
 		return v1.Sandbox{}, err
+	}
+	revives, err := c.revives(ctx, held, obj)
+	if err != nil {
+		return v1.Sandbox{}, err
+	}
+	if count := c.countLocked(held.Status.Owner, held.Status.ID); revives && max > 0 && count >= max {
+		return v1.Sandbox{}, fmt.Errorf("%w: raising the memory of %s would start it and make %d running sandboxes of a ceiling of %d", ErrQuota, held.Status.ID, count+1, max)
 	}
 	// The grant is what the next spawn is held to, so it follows what the
 	// manifest declares; what the sandbox has already given out stays counted.
@@ -1751,12 +1763,44 @@ func (c *Controller) Update(ctx context.Context, obj v1.Sandbox) (v1.Sandbox, er
 	if err := c.persist(ctx, obj, MutationUpdated); err != nil {
 		return v1.Sandbox{}, c.restoreEgress(ctx, held, obj, err)
 	}
+	if revives {
+		obj.Status.Phase, obj.Status.Reason, obj.Status.ExitCode = PhaseStarting, "", nil
+		if err := c.persist(ctx, obj, MutationStarted); err != nil {
+			return v1.Sandbox{}, err
+		}
+	}
 	// What the driver made of a new size is read at once and not at the
 	// next interval, so status.resources follows the update.
 	if sized(obj) {
 		c.wakeSizing(obj.Status.ID)
 	}
 	return export(obj), nil
+}
+
+// revives reports whether an update brings back a sandbox the record says
+// ended: it changes the memory of one killed for memory so that there is room
+// under its ceiling, which the sizing loop answers with a start.
+func (c *Controller) revives(ctx context.Context, held, obj v1.Sandbox) (bool, error) {
+	from, to := held.Spec.Resources, obj.Spec.Resources
+	if held.Status.Phase != PhaseFailed || from.Memory == to.Memory && from.Max.Memory == to.Max.Memory {
+		return false, nil
+	}
+	d, err := c.driverFor(held.Status.Environment)
+	if err != nil {
+		return false, err
+	}
+	state, err := d.Inspect(ctx, held.Status.ID)
+	if errors.Is(err, driver.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if from.Memory != to.Memory {
+		// An amount the manifest names is the size from this update on.
+		state.Resources.Memory = string(to.Memory)
+	}
+	return c.raises(obj, state, d), nil
 }
 
 // resize carries an update's change of size to the driver: a CPU ceiling

@@ -141,7 +141,8 @@ restart is the control plane's and the sandbox never left the caller's
 hands. A meter that counts running time from `sandbox.started` to
 `sandbox.stopped` or `sandbox.failed` counts such a sandbox as running
 across it. Killed where nothing starts it again, as at its ceiling, it has
-one `sandbox.failed`.
+one `sandbox.failed`, and an update that then raises the ceiling starts it
+and records `sandbox.started`.
 
 A meter that charges for the size a sandbox holds reads `sandbox.resized`,
 which says what the size was and what it became, and `status.resources`. A

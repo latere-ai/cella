@@ -429,7 +429,7 @@ func TestAnApplyDuringACreateIsKept(t *testing.T) {
 			return
 		}
 		next.Metadata.Labels = map[string]string{"team": "b"}
-		if _, err := c.Update(t.Context(), next); err != nil {
+		if _, err := c.Update(t.Context(), next, 0); err != nil {
 			t.Error(err)
 		}
 	})

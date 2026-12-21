@@ -493,7 +493,7 @@ func TestParentCannotBeNarrowedBelowAChild(t *testing.T) {
 	// the rule, and a call to Update proves the rule is reached from
 	// there, ahead of the resize this driver does not support after
 	// create.
-	if _, err = c.Update(ctx, below); err == nil || !strings.Contains(err.Error(), first.Status.ID) {
+	if _, err = c.Update(ctx, below, 0); err == nil || !strings.Contains(err.Error(), first.Status.ID) {
 		t.Fatalf("Update narrowing below a live child answered %v, want a refusal naming %s", err, first.Status.ID)
 	}
 }
@@ -521,11 +521,11 @@ func TestAParentWithAChildIsStillUpdated(t *testing.T) {
 		t.Fatal(err)
 	}
 	parent.Metadata.Labels = map[string]string{"team": "b"}
-	if parent, err = c.Update(ctx, parent); err != nil {
+	if parent, err = c.Update(ctx, parent, 0); err != nil {
 		t.Fatalf("a change of the parent's labels: %v", err)
 	}
 	parent.Spec.Mesh.Spawn.Budget = 1
-	if parent, err = c.Update(ctx, parent); err != nil {
+	if parent, err = c.Update(ctx, parent, 0); err != nil {
 		t.Fatalf("a budget lowered to what is given out: %v", err)
 	}
 	if got := parent.Status.Spawn; got.Budget != 1 || got.Used != 1 {

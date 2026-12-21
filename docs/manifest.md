@@ -288,7 +288,8 @@ and either of two acts brings it back with every file:
   holds, which is its ceiling.
 - Raise `spec.resources.max.memory` with an update. The sandbox has room
   again, reads `Starting` with reason `MemoryRaised` from that update on,
-  and is started at the next size.
+  and is started at the next size. The update counts against your sandbox
+  limit as a start does, and answers `quota_exceeded` at it.
 
 | Refusal | When |
 |---|---|

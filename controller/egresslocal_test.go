@@ -133,7 +133,7 @@ func TestAnUpdatedBoundaryReachesTheDriverThatEnforcesIt(t *testing.T) {
 	}
 	narrowed := created
 	narrowed.Spec.Network.Egress.AllowedHosts = []string{"api.example.com"}
-	if _, err = c.Update(ctx, narrowed); err != nil {
+	if _, err = c.Update(ctx, narrowed, 0); err != nil {
 		t.Fatal(err)
 	}
 	got := laptop.egressChanges()
@@ -145,7 +145,7 @@ func TestAnUpdatedBoundaryReachesTheDriverThatEnforcesIt(t *testing.T) {
 	laptop.failUpdates(errors.New("the device is not there"))
 	labelled := narrowed
 	labelled.Metadata.Labels = map[string]string{"team": "a"}
-	if _, err = c.Update(ctx, labelled); err != nil {
+	if _, err = c.Update(ctx, labelled, 0); err != nil {
 		t.Fatalf("an apply that left the boundary alone needed the driver: %v", err)
 	}
 	if got := laptop.egressChanges(); len(got) != 1 {
@@ -153,7 +153,7 @@ func TestAnUpdatedBoundaryReachesTheDriverThatEnforcesIt(t *testing.T) {
 	}
 	closed := labelled
 	closed.Spec.Network.Egress = v1.Egress{Mode: v1.EgressNone}
-	if _, err = c.Update(ctx, closed); err == nil {
+	if _, err = c.Update(ctx, closed, 0); err == nil {
 		t.Fatal("an update the driver did not take succeeded")
 	}
 	held, err := c.Get(ctx, created.Status.ID, "alice")
@@ -171,7 +171,7 @@ func TestAnUpdatedBoundaryReachesTheDriverThatEnforcesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	created.Spec.Network.Egress.AllowedHosts = []string{"api.example.com", "files.example.com"}
-	if _, err = c.Update(ctx, created); err != nil {
+	if _, err = c.Update(ctx, created, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got := here.egressChanges(); len(got) != 0 {

@@ -442,11 +442,12 @@ func (h *handler) update(w http.ResponseWriter, r *http.Request, existing v1.San
 	// body names are the change it decides on, never the object it decides
 	// about.
 	res := withProposal(resource(existing), existing.Status.Owner, obj.Metadata, obj.Spec)
-	if _, err = h.decide(r, authorizer.ActionSandboxUpdate, res); err != nil {
+	d, err := h.decide(r, authorizer.ActionSandboxUpdate, res)
+	if err != nil {
 		respondError(w, err)
 		return
 	}
-	stored, err := h.Controller.Update(r.Context(), obj)
+	stored, err := h.Controller.Update(r.Context(), obj, d.Limits.MaxSandboxes)
 	if err == nil && wait {
 		stored, err = h.awaitStart(r.Context(), stored, timeout)
 	}

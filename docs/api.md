@@ -213,7 +213,8 @@ and a boundary that needs an egress gateway while none is connected.
 queued, starting, running or being recovered takes a place in your
 limit; a stopped, failed or deleting one does not. When you are at the
 limit, a create is refused with `quota_exceeded`, and so is a start of a
-stopped sandbox: stop or delete one first. A stopped sandbox keeps its
+stopped sandbox or an update that starts a failed one: stop or delete one
+first. A stopped sandbox keeps its
 workspace until it is deleted, by you or by its `ttl` or `autoDelete`.
 
 **Holding the answer.** `?wait=1` holds the answer until the sandbox has
