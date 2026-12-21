@@ -243,6 +243,18 @@ func TestTheExitsThatAreNotARefusal(t *testing.T) {
 		}
 	})
 
+	t.Run("a log the server could not finish is 1", func(t *testing.T) {
+		p := newPlane(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Trailer", "X-Cella-Error")
+			_, _ = io.WriteString(w, "step 1\n")
+			w.Header().Set("X-Cella-Error", "driver_unavailable")
+		})
+		got := p.run(t, "", "logs", "dev", "-f")
+		if got.code != 1 || got.stdout != "step 1\n" || !strings.Contains(got.stderr, "driver_unavailable") {
+			t.Fatalf("exit %d, stdout %q, stderr %q; want 1 with the line and the reason", got.code, got.stdout, got.stderr)
+		}
+	})
+
 	t.Run("help is asked for and answered on stdout", func(t *testing.T) {
 		for _, args := range [][]string{{"help"}, {"--help"}, {"-h"}} {
 			got := runWith(t, cellacli.Env{Args: args, Getenv: environment(nil)})

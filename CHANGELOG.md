@@ -90,6 +90,9 @@ refused before it is pushed.
 - **A command's output on the native runtime waits for its reader.** What a
   finished command wrote is there however late it is read, and a command
   that leaves a process in the background ends without an error.
+- **`cella logs` exits 1 when the server could not finish the output.** The
+  lines that came are written first, then the reason. In `client`, the
+  reader `Logs` answers ends with a `*StreamError` in place of `io.EOF`.
 
 ## v0.26.1 - 2026-12-12
 

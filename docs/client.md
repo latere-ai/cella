@@ -134,7 +134,7 @@ sandbox, raw, err := c.GetSandbox(ctx, "agent-7")
 | `Delete(ctx, kind, ref)` | Delete an object of `client.KindSandbox`, `KindSecret` or `KindEnvironment`. |
 | `Exec(ctx, ref, req)` | Run a command and wait for it: exit code, stdout, stderr. Each output is capped at 1 MiB. |
 | `ExecSession`, `AttachSession` | A live session. Read its output and write its input; `Resize` sets the terminal window, and `Wait` returns the exit code. |
-| `Logs(ctx, ref, opts)` | The main process's output, followed live when `Follow` is set. |
+| `Logs(ctx, ref, opts)` | The main process's output, followed live when `Follow` is set. An output the server could not finish ends with a `*client.StreamError` in place of `io.EOF`. |
 | `ExportTar`, `ImportTar` | Move a directory tree out of or into the workspace as a tar stream, with no temporary file. |
 | `FileList`, `FileStat`, `FileGet`, `FilePut`, `FileMkdir`, `FileRemove`, `FileMove` | One file operation on one path. |
 | `Dial(ctx, ref, port)` | A byte stream to a port inside the sandbox. To forward a local port, accept connections yourself and call `Dial` once for each. |

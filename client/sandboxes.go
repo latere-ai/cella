@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -313,7 +314,22 @@ type LogOptions struct {
 	Tail int
 }
 
-// Logs opens the sandbox's main process output. The caller closes it.
+// logStream is a sandbox's output as the API answers it. An output the server
+// could not finish ends with a StreamError in place of io.EOF.
+type logStream struct{ TarStream }
+
+func (s *logStream) Read(p []byte) (int, error) {
+	n, err := s.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		if failure := s.Err(); failure != nil {
+			return n, failure
+		}
+	}
+	return n, err
+}
+
+// Logs opens the sandbox's main process output. The caller closes it. An
+// output the server could not finish ends with a StreamError.
 func (c *Client) Logs(ctx context.Context, ref string, o LogOptions) (io.ReadCloser, error) {
 	q := url.Values{}
 	if o.Follow {
@@ -325,8 +341,11 @@ func (c *Client) Logs(ctx context.Context, ref string, o LogOptions) (io.ReadClo
 	if o.Tail > 0 {
 		q.Set("tail", strconv.Itoa(o.Tail))
 	}
-	body, _, err := c.stream(ctx, KindSandbox.item(ref)+"/logs", q)
-	return body, err
+	body, trailer, err := c.stream(ctx, KindSandbox.item(ref)+"/logs", q)
+	if err != nil {
+		return nil, err
+	}
+	return &logStream{TarStream{ReadCloser: body, trailer: trailer}}, nil
 }
 
 // EgressRecord is one connection the gateway reported, as the route

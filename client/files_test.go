@@ -6,6 +6,7 @@ package client_test
 import (
 	"archive/tar"
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -247,6 +248,29 @@ func TestLogsCarryTheirSelectors(t *testing.T) {
 	}
 	if q := f.last().Query; q.Has("follow") || q.Has("since") || q.Has("tail") {
 		t.Errorf("a plain log call carried %v", q)
+	}
+}
+
+// TestLogsEndWithTheServersFailure: an output the server could not finish
+// hands over what came and then the failure, never the end of the output.
+func TestLogsEndWithTheServersFailure(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Trailer", "X-Cella-Error")
+		_, _ = w.Write([]byte("first line\n"))
+		w.Header().Set("X-Cella-Error", "driver_unavailable")
+	})
+	body, err := f.client(client.Config{}).Logs(t.Context(), "dev", client.LogOptions{Follow: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = body.Close() }()
+	lines, err := io.ReadAll(body)
+	failure, ok := errors.AsType[*client.StreamError](err)
+	if !ok || failure.Code != "driver_unavailable" {
+		t.Errorf("the log ended with %v, want the server's code", err)
+	}
+	if string(lines) != "first line\n" {
+		t.Errorf("the log holds %q", lines)
 	}
 }
 
