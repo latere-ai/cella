@@ -127,7 +127,7 @@ otherwise one of:
 | `path` | a path no mount serves, or a relative path while the directory is not served |
 | `expansion` | a value known only once something has run: command substitution, a variable the line does not set, `~`, `$1`, a value that may split, or a value in an option's place |
 | `construct` | a construct the package does not run: brace expansion, which dash leaves as it is; a background job; a function definition; `<>`; `$'…'`; a `cd` inside a loop, a pipe or a `case` |
-| `size` | a line past the sizes the package runs (below): longer than 64 KiB, nested deeper than 64, a command of more than 16 expansions, more than 32 pipes, or a pattern of more than 8 wildcards |
+| `size` | a line past the sizes the package runs (below): longer than 64 KiB, nested deeper than 64, a command of more than 16 expansions, more than 32 pipes, a pattern of more than 8 wildcards, or loops whose turns take more than `DefaultSteps` statements to check |
 
 A program's arguments are read as the program reads them, with a
 placeholder for a value known only at run time, so its paths are told

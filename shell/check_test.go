@@ -3,7 +3,12 @@
 
 package shell
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
 
 // folders is a layout a program that serves people's files might mount:
 // a read-only root of folders, one folder written to and one only read.
@@ -108,6 +113,28 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// TestCheckIsBounded: a loop whose turns each give one more variable a value
+// is refused once its check has walked as many statements as a line may run.
+func TestCheckIsBounded(t *testing.T) {
+	var line strings.Builder
+	const vars = 2000
+	for i := range vars + 1 {
+		fmt.Fprintf(&line, "v%d=;", i)
+	}
+	line.WriteString("while :; do ")
+	for i := range vars {
+		fmt.Fprintf(&line, "v%d=$v%d;", i, i+1)
+	}
+	fmt.Fprintf(&line, "v%d=x; done", vars)
+	start := time.Now()
+	if got := Check(line.String(), "/memory/user", folders); got.Reason != ReasonSize {
+		t.Errorf("a loop of %d bytes that settles after %d turns answered %+v", line.Len(), vars, got)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("the check took %v", took)
+	}
+}
+
 func TestCheckRefusesBadMounts(t *testing.T) {
 	for _, m := range [][]Mount{{{Dir: "/"}}, {{Dir: "rel"}}, {{Dir: ""}}} {
 		if got := Check("echo hi", "", m); got.Reason != ReasonPath {
@@ -198,6 +225,19 @@ func TestCheckFollowsTheLine(t *testing.T) {
 		{"for f in /memory/user/*; do cat \"$f/x\"; done", "/workspace", Plan{}},
 		{"for f in /memory/user/*; do cat \"$f/../../../etc/passwd\"; done", "/workspace", Plan{Reason: ReasonExpansion}},
 		{"for f in /memory/user/*; do echo $f; done", "/workspace", Plan{}},
+		// A later turn of a loop reads what an earlier one set.
+		{"p=x; for i in 1 2; do cat $p; p=/etc/hosts; done", "/memory/user", Plan{Reason: ReasonPath}},
+		{"p=x; while cat $p; do p=/etc/hosts; done", "/memory/user", Plan{Reason: ReasonPath}},
+		{"p=x; until false; do cat $p; if true; then p=/etc/hosts; fi; done", "/memory/user", Plan{Reason: ReasonPath}},
+		{"p=x; q=y; for i in 1 2 3; do cat $p; p=$q; q=/etc/hosts; done", "/memory/user", Plan{Reason: ReasonPath}},
+		{"p=x; for i in 1 2; do for j in 1 2; do cat $p; done; p=/etc/hosts; done", "/memory/user", Plan{Reason: ReasonPath}},
+		{"p=x; for i in 1 2; do cat x > $p; p=y; done", "/memory/user", Plan{Reason: ReasonExpansion}},
+		{"p=.; for i in a b; do cat $p/x; p=$p/..; done", "/memory/user", Plan{Reason: ReasonPath}},
+		{"p=x; for f in *; do cat \"$p\"; p=$f; done; cat \"$p\"", "/memory/user", Plan{}},
+		{"i=0; while [ $i -lt 3 ]; do i=$((i+1)); echo $i; done", "/memory/user", Plan{}},
+		{"s=; for f in a b c; do s=\"$s $f\"; done; echo \"$s\"", "/memory/user", Plan{}},
+		{"i=$((1+1)); cat $i", "/memory/user", Plan{Reason: ReasonExpansion}},
+		{"i=$((1+1)); [ -f $i ]", "/memory/user", Plan{Reason: ReasonExpansion}},
 		{"x='*'; cat $x", "/memory/user", Plan{}},
 		{"x='/etc/*'; cat $x", "/memory/user", Plan{Reason: ReasonPath}},
 		{"case $y in a) ls;; esac", "/memory/user", Plan{Reason: ReasonExpansion}},

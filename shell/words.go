@@ -24,6 +24,9 @@ const (
 	kindUnder
 	// kindDynamic is a value known only once something has run.
 	kindDynamic
+	// kindNumber is an integer known only once something has run, which is
+	// one word wherever it stands.
+	kindNumber
 )
 
 // alt is one value a word may take.
@@ -50,7 +53,7 @@ func (f field) exact() bool {
 
 func (f field) dynamic() bool {
 	for _, a := range f.alts {
-		if a.kind == kindDynamic {
+		if a.kind == kindDynamic || a.kind == kindNumber {
 			return true
 		}
 	}
@@ -220,7 +223,7 @@ func (c *checker) part(part syntax.WordPart, in dirs, mode wordMode, quoted bool
 		if !c.arithm(x) {
 			return nil, false, false
 		}
-		return []alt{{kind: kindDynamic}}, false, true
+		return []alt{{kind: kindNumber}}, false, true
 	case *syntax.CmdSubst, *syntax.ProcSubst:
 		c.refuse(ReasonExpansion, "")
 		return nil, false, false

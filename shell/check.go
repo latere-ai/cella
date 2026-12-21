@@ -33,8 +33,9 @@ const (
 	ReasonExpansion Reason = "expansion"
 	// ReasonSize is a line longer than MaxLine, nested deeper than
 	// MaxDepth, with a command of more expansions than MaxExpansions,
-	// with more pipes than MaxPipes, or with a pattern of more wildcards
-	// than MaxStars.
+	// with more pipes than MaxPipes, with a pattern of more wildcards than
+	// MaxStars, or with loops whose turns take more than DefaultSteps
+	// statements to check.
 	ReasonSize Reason = "size"
 	// ReasonConstruct is a construct the package does not run: a function,
 	// a background job, a brace expansion, cd inside a loop or a pipe, a
@@ -108,7 +109,10 @@ type checker struct {
 	// noCd counts the loops, pipes and case clauses the walk is in, where
 	// a cd would move the shell by a count of runs the walk cannot know.
 	noCd int
-	plan Plan
+	// values counts the values the line's variables were given, and walked
+	// the statements walked, a loop's once for each turn that is walked.
+	values, walked int
+	plan           Plan
 }
 
 func (c *checker) refuse(r Reason, program string) {
@@ -150,6 +154,10 @@ func (c *checker) stmts(list []*syntax.Stmt, in dirs) (ok, failed dirs) {
 }
 
 func (c *checker) stmt(st *syntax.Stmt, in dirs) (ok, failed dirs) {
+	if c.walked++; c.walked > DefaultSteps {
+		c.refuse(ReasonSize, "")
+		return in, in
+	}
 	if st.Background || st.Coprocess || st.Disown {
 		c.refuse(ReasonConstruct, "")
 		return in, in
@@ -199,10 +207,10 @@ func (c *checker) command(cmd syntax.Command, in dirs) (ok, failed dirs) {
 	case *syntax.IfClause:
 		return c.ifClause(x, in)
 	case *syntax.WhileClause:
-		c.noCd++
-		c.stmts(x.Cond, in)
-		c.stmts(x.Do, in)
-		c.noCd--
+		c.loop(func() {
+			c.stmts(x.Cond, in)
+			c.stmts(x.Do, in)
+		})
 		return in, in
 	case *syntax.ForClause:
 		c.forClause(x, in)
@@ -269,28 +277,39 @@ func (c *checker) forClause(x *syntax.ForClause, in dirs) {
 		vals = []alt{{kind: kindExact}}
 	}
 	c.assign(it.Name.Value, vals)
+	c.loop(func() { c.stmts(x.Do, in) })
+}
+
+// loop walks one turn of a loop, and another with the values it left its
+// variables for as long as a turn gives one a value it had not: a later turn
+// reads what an earlier one set.
+func (c *checker) loop(turn func()) {
 	c.noCd++
-	c.stmts(x.Do, in)
+	for before := -1; before != c.values && !c.refused(); {
+		before = c.values
+		turn()
+	}
 	c.noCd--
 }
 
 // assign records a variable's possible values, joining them to the ones
-// it had: the walk does not know which branch of the line set it last.
+// it had: the walk does not know which branch of the line set it last. A
+// variable one of whose values is known only at run time has no other.
 func (c *checker) assign(name string, vals []alt) {
 	cur, known := c.vars[name]
-	if !known {
-		c.vars[name] = vals
-		return
-	}
+	next := slices.Clone(cur)
 	for _, v := range vals {
-		if !slices.Contains(cur, v) {
-			cur = append(cur, v)
+		if !slices.Contains(next, v) {
+			next = append(next, v)
 		}
 	}
-	if len(cur) > maxAlts {
-		cur = []alt{{kind: kindDynamic}}
+	if len(next) > maxAlts || slices.Contains(next, alt{kind: kindDynamic}) {
+		next = []alt{{kind: kindDynamic}}
 	}
-	c.vars[name] = cur
+	if !known || !slices.Equal(cur, next) {
+		c.vars[name] = next
+		c.values++
+	}
 }
 
 func (c *checker) redirect(rd *syntax.Redirect, in dirs) {

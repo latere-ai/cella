@@ -101,7 +101,10 @@ you do not mount, a command substitution, a variable it did not set, an
 option a program does not take, a background job, brace expansion, or
 `set -x`. A line is refused as `size` when it is longer than 64 KiB,
 nests deeper than 64, has a command with more than 16 expansions, has
-more than 32 pipes, or has a pattern with more than 8 `*`.
+more than 32 pipes, has a pattern with more than 8 `*`, or has loops that
+take more than 50 000 statements to check. A loop is checked with the
+values its turns leave, so a variable a later turn reads as a path is
+checked as well.
 
 Where the package differs from a sandbox's shell: `grep` has no
 back-references, `find` and `grep -r` visit names in sorted order,

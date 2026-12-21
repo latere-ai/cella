@@ -66,6 +66,9 @@ refused before it is pushed.
   client has finished sending, for as long as bytes keep coming.
 - **`grep -w` finds a word that begins or ends with a symbol**, such as
   `main()` or `--force`, in lines Cella runs without a sandbox.
+- **`shell.Check` holds for every turn of a loop.** A path a later turn
+  reads from a variable an earlier turn set is checked as the first turn's
+  is.
 
 ## v0.26.1 - 2026-12-12
 
