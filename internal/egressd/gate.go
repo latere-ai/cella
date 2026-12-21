@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -64,9 +65,11 @@ type gate struct {
 	// dials through the same seam, so one gateway reaches upstreams one
 	// way whichever door the request came in at.
 	upstream *http.Transport
-	records  func(egress.Record)
-	log      *slog.Logger
-	now      func() time.Time
+	// idle is how long a tunnel one side has ended waits for the other.
+	idle    time.Duration
+	records func(egress.Record)
+	log     *slog.Logger
+	now     func() time.Time
 }
 
 // decision is what the gate concluded about one connection.
@@ -275,19 +278,35 @@ func (g *gate) tunnel(w http.ResponseWriter, r *http.Request, d decision, host s
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		n, _ := io.Copy(upstream, client)
-		out.Add(n)
-		_ = upstream.Close()
-		_ = client.Close()
+		out.Add(g.relay(upstream, client))
 	}()
-	n, _ := io.Copy(client, upstream)
-	in.Add(n)
-	_ = upstream.Close()
-	_ = client.Close()
+	in.Add(g.relay(client, upstream))
 	<-done
 	rec.BytesOut, rec.BytesIn = out.Load(), in.Load()
 	rec.DurationMS = g.now().Sub(started).Milliseconds()
 	g.record(rec)
+}
+
+// relay copies one direction of a tunnel and answers how much it moved. A
+// source that has said all it has to say ends that direction alone: the
+// destination is told, and still answers. From then on the other direction
+// lasts as long as bytes move within the idle limit, since a side that never
+// ends would hold the tunnel open. Anything else ends both.
+func (g *gate) relay(dst, src net.Conn) int64 {
+	var moved int64
+	for {
+		n, err := io.Copy(dst, src)
+		moved += n
+		if n > 0 && errors.Is(err, os.ErrDeadlineExceeded) && src.SetReadDeadline(time.Now().Add(g.idle)) == nil {
+			continue
+		}
+		half, can := dst.(interface{ CloseWrite() error })
+		if err != nil || !can || half.CloseWrite() != nil || dst.SetReadDeadline(time.Now().Add(g.idle)) != nil {
+			_ = dst.Close()
+			_ = src.Close()
+		}
+		return moved
+	}
 }
 
 // ServeReverse is the reverse door: plain HTTP inside the environment, the

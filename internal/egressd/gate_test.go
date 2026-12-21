@@ -76,8 +76,9 @@ func newHarness(t *testing.T, upstream string, trust *x509.CertPool) *harness {
 			defer h.mu.Unlock()
 			h.records = append(h.records, r)
 		},
-		log: slog.Default(),
-		now: func() time.Time { return time.Now().UTC() },
+		log:  slog.Default(),
+		now:  func() time.Time { return time.Now().UTC() },
+		idle: idleTimeout,
 	}
 	h.gate.gateway = h.gate.engine(ca, tlsConfig)
 	h.proxy = httptest.NewServer(http.HandlerFunc(h.gate.ServeProxy))
@@ -583,6 +584,81 @@ func TestProxyDoorTunnelsAnAdmittedHost(t *testing.T) {
 	// A tunnel is never read, so the record says nothing about the request.
 	if r.Method != "" || r.Path != "" || r.Status != 0 {
 		t.Fatalf("record = %+v, want nothing of a connection the gateway did not read", r)
+	}
+}
+
+// TestATunnelEndsOneSideAtATime: a client that has sent all it has still
+// reads the answer, one that keeps coming past the idle limit included, and a
+// tunnel whose other side then says nothing ends at that limit.
+func TestATunnelEndsOneSideAtATime(t *testing.T) {
+	const idle = 200 * time.Millisecond
+	for _, tc := range []struct {
+		name   string
+		answer func(io.Writer)
+		want   string
+	}{
+		{"an answer after the question ended", func(w io.Writer) { _, _ = io.WriteString(w, "answer") }, "answer"},
+		{"an answer slower than the limit in all", func(w io.Writer) {
+			for range 6 {
+				time.Sleep(idle / 2)
+				_, _ = io.WriteString(w, ".")
+			}
+		}, "......"},
+		{"no answer and no end", func(io.Writer) { time.Sleep(20 * idle) }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = ln.Close() }()
+			asked := make(chan string, 1)
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					asked <- err.Error()
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				question, _ := io.ReadAll(conn)
+				asked <- string(question)
+				tc.answer(conn)
+			}()
+			h := newHarness(t, ln.Addr().String(), nil)
+			h.gate.idle = idle
+			h.store.Apply(egress.Map{Principal: "sandbox:sbx_a", Version: 1, Credential: "c", Mode: v1.EgressAllowlist, Allow: []string{"api.example.com"}})
+			conn, err := net.Dial("tcp", h.proxy.Listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			if err = conn.SetDeadline(time.Now().Add(10 * idle)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.WriteString(conn, "CONNECT api.example.com:443 HTTP/1.1\r\nHost: api.example.com:443\r\nProxy-Authorization: Basic "+
+				basic(egress.ProxyUser, "c")+"\r\n\r\n"); err != nil {
+				t.Fatal(err)
+			}
+			head := make([]byte, len("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			if _, err = io.ReadFull(conn, head); err != nil {
+				t.Fatalf("the tunnel answered %q, %v", head, err)
+			}
+			if _, err = io.WriteString(conn, "question"); err != nil {
+				t.Fatal(err)
+			}
+			if err = conn.(*net.TCPConn).CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := io.ReadAll(conn); err != nil || string(got) != tc.want {
+				t.Errorf("the client read %q, %v, want %q", got, err, tc.want)
+			}
+			if got := <-asked; got != "question" {
+				t.Errorf("the upstream read %q", got)
+			}
+			if r := waitForRecords(t, h, 1)[0]; r.BytesOut != 8 || r.BytesIn != int64(len(tc.want)) {
+				t.Errorf("the record counts %d bytes out and %d in, want 8 and %d", r.BytesOut, r.BytesIn, len(tc.want))
+			}
+		})
 	}
 }
 

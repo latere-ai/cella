@@ -62,6 +62,8 @@ refused before it is pushed.
   behind the gateway's reverse door as it comes.**
 - **The gateway's reverse door sends a path as it was written**, so a name
   with an escaped slash, such as a GitLab project's, reaches the upstream.
+- **A connection through the gateway stays open for the answer** after the
+  client has finished sending, for as long as bytes keep coming.
 
 ## v0.26.1 - 2026-12-12
 

@@ -137,7 +137,7 @@ func New(ctx context.Context, o Options) (*Gateway, error) {
 		TLSClientConfig:     upstreamTLSConfig,
 		ForceAttemptHTTP2:   true,
 		MaxIdleConns:        100,
-		IdleConnTimeout:     90 * time.Second,
+		IdleConnTimeout:     idleTimeout,
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
 	s := newStore(&http.Client{Transport: upstream, Timeout: tokenTimeout})
@@ -151,7 +151,7 @@ func New(ctx context.Context, o Options) (*Gateway, error) {
 	// stamped with the clock the records are.
 	s.report, s.now = client.Use, o.Now
 	g := &gate{
-		store: s, private: slices.Clone(o.PrivateRanges), dial: dial, upstream: upstream,
+		store: s, private: slices.Clone(o.PrivateRanges), dial: dial, upstream: upstream, idle: idleTimeout,
 		records: client.Record, log: o.Log, now: o.Now,
 	}
 	g.gateway = g.engine(ca, upstreamTLSConfig)
@@ -233,11 +233,13 @@ func (g *Gateway) Close(ctx context.Context) {
 }
 
 // drainTimeout is how long a request on the reverse door has when the gateway
-// is asked to stop, and tokenTimeout how long one mint at an oauth secret's
-// endpoint has.
+// is asked to stop, tokenTimeout how long one mint at an oauth secret's
+// endpoint has, and idleTimeout how long an upstream connection is kept with
+// nothing on it: one between two requests, and a tunnel one side has ended.
 const (
 	drainTimeout = 5 * time.Second
 	tokenTimeout = 30 * time.Second
+	idleTimeout  = 90 * time.Second
 )
 
 // engine is the substitution engine's own proxy behind this gate: it reads
