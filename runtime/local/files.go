@@ -182,8 +182,9 @@ func (d *Driver) ReadDir(ctx context.Context, id, p string) ([]driver.FileInfo, 
 		return nil, fileError(err)
 	}
 	out := make([]driver.FileInfo, 0, len(entries))
+	denied := d.deniedFiles()
 	for _, entry := range entries {
-		if d.denied(filepath.Join(a.host, filepath.FromSlash(rel), entry.Name())) {
+		if d.deniedName(filepath.Join(a.host, filepath.FromSlash(rel), entry.Name())) {
 			continue
 		}
 		info, err := entry.Info()
@@ -192,6 +193,9 @@ func (d *Driver) ReadDir(ctx context.Context, id, p string) ([]driver.FileInfo, 
 		}
 		if err != nil {
 			return nil, fileError(err)
+		}
+		if sameFile(denied, info) {
+			continue
 		}
 		out = append(out, describe(path.Join(p, entry.Name()), info))
 	}
@@ -547,6 +551,7 @@ func (d *Driver) ExportTar(ctx context.Context, id string, paths []string, dst i
 		paths = []string{r.Guest}
 	}
 	tw := tar.NewWriter(dst)
+	denied := d.deniedFiles()
 	for _, p := range paths {
 		root, a, rel, err := d.entry(ctx, id, p, followLink, false)
 		if err != nil {
@@ -559,15 +564,15 @@ func (d *Driver) ExportTar(ctx context.Context, id string, paths []string, dst i
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if d.denied(filepath.Join(a.host, filepath.FromSlash(name))) {
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if d.deniedName(filepath.Join(a.host, filepath.FromSlash(name))) || sameFile(denied, info) {
 				if entry.IsDir() {
 					return fs.SkipDir
 				}
 				return nil
-			}
-			info, err := entry.Info()
-			if err != nil {
-				return err
 			}
 			if !info.IsDir() && !info.Mode().IsRegular() {
 				return nil

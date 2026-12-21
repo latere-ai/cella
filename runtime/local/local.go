@@ -26,6 +26,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -281,15 +282,63 @@ func under(p, base string) bool {
 	return p == base || base == "/" || strings.HasPrefix(p, base+string(filepath.Separator))
 }
 
-// denied reports whether a host path is on or under the deny table.
+// spelled is a path as the host's rules compare it: a volume of macOS
+// ignores the case of a name, so there it is lowercased.
+func (d *Driver) spelled(p string) string {
+	if d.goos == "darwin" {
+		return strings.ToLower(p)
+	}
+	return p
+}
+
+// denied reports whether a host path is on or under the deny table. A path
+// is also read by what it is on disk, itself and every folder above it,
+// since a volume can answer to more spellings of a name than one.
 func (d *Driver) denied(p string) bool {
-	return slices.ContainsFunc(d.deny, func(entry string) bool { return under(p, entry) })
+	if d.deniedName(p) {
+		return true
+	}
+	files := d.deniedFiles()
+	for {
+		if info, err := os.Lstat(p); err == nil && sameFile(files, info) {
+			return true
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
+		}
+		p = parent
+	}
+}
+
+// deniedName is the deny table read by name alone, which also holds for an
+// entry that does not exist yet.
+func (d *Driver) deniedName(p string) bool {
+	return slices.ContainsFunc(d.deny, func(entry string) bool { return under(d.spelled(p), d.spelled(entry)) })
+}
+
+// deniedFiles are the deny table's entries as they are on disk now, without
+// those that do not exist.
+func (d *Driver) deniedFiles() []fs.FileInfo {
+	var out []fs.FileInfo
+	for _, entry := range d.deny {
+		if info, err := os.Lstat(entry); err == nil {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
+// sameFile reports whether info describes one of files.
+func sameFile(files []fs.FileInfo, info fs.FileInfo) bool {
+	return slices.ContainsFunc(files, func(file fs.FileInfo) bool { return os.SameFile(file, info) })
 }
 
 // system reports whether a path is one of the platform's system directories,
 // or below one when below is set.
 func (d *Driver) system(p string, below bool) bool {
 	return slices.ContainsFunc(systemDirs[d.goos], func(dir string) bool {
+		p, dir := d.spelled(p), d.spelled(dir)
 		return p == dir || (below && under(p, dir))
 	})
 }
@@ -316,7 +365,7 @@ func (d *Driver) checkGrant(g Grant) (Grant, error) {
 		switch {
 		case p == "/":
 			return refuse("is the root")
-		case p == d.home:
+		case d.spelled(p) == d.spelled(d.home):
 			return refuse("is the home directory")
 		case d.system(p, true):
 			return refuse("is a system directory")
@@ -339,7 +388,7 @@ func (d *Driver) checkRead(p string) (string, error) {
 	}
 	clean, real := filepath.Clean(p), resolved(filepath.Clean(p))
 	for _, q := range []string{clean, real} {
-		if q == d.home || q == "/" || d.system(q, false) || d.denied(q) {
+		if d.spelled(q) == d.spelled(d.home) || q == "/" || d.system(q, false) || d.denied(q) {
 			return "", fmt.Errorf("%w: the read path %s is the home directory, a system directory or on the deny table", driver.ErrInvalid, p)
 		}
 	}

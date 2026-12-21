@@ -6,6 +6,13 @@ refused before it is pushed.
 
 ## Unreleased
 
+### Fixed
+
+- **A path your computer denies stays denied to the file routes however its
+  name is written.** The local runtime compares a path with the deny table,
+  your home directory and the system directories by what it is on disk, and
+  on macOS without regard to letter case.
+
 ## v0.26.1 - 2026-12-12
 
 ### Changed

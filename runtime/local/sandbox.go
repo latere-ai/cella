@@ -567,7 +567,7 @@ func (d *Driver) pathDirs() []string {
 			continue
 		}
 		dir = filepath.Clean(dir)
-		if dir == d.home || d.denied(dir) || slices.Contains(out, dir) {
+		if d.spelled(dir) == d.spelled(d.home) || d.denied(dir) || slices.Contains(out, dir) {
 			continue
 		}
 		out = append(out, dir)
