@@ -92,7 +92,7 @@ func TestScrapeCarriesTheRegisteredTable(t *testing.T) {
 	// The two pushed gauges exist once their loop has reported, so a scrape
 	// that must carry every family reports on them first.
 	r.LeaseHeld(metrics.LeaseReaper, true)
-	r.PoolSize(0, 0)
+	r.PoolSize("default", 0, 0)
 	got := scrape(t, r)
 	for _, row := range metrics.Table {
 		if row.Await != "" {
@@ -193,10 +193,19 @@ func TestPushedGaugesAppearOnlyOnceReported(t *testing.T) {
 	if series(t, r, `cella_pool_size{environment="default",state="ready"} 0`) {
 		t.Error("an environment whose refill loop has not ticked publishes a pool size")
 	}
-	r.PoolSize(4, 1)
+	r.PoolSize("default", 4, 1)
 	if !series(t, r, `cella_pool_size{environment="default",state="ready"} 4`) ||
 		!series(t, r, `cella_pool_size{environment="default",state="filling"} 1`) {
 		t.Errorf("the pool size the refill loop reported is not in the exposition:\n%s", exposition(t, r))
+	}
+	r.PoolSize("eu-gpu", 2, 0)
+	if !series(t, r, `cella_pool_size{environment="default",state="ready"} 4`) ||
+		!series(t, r, `cella_pool_size{environment="eu-gpu",state="ready"} 2`) {
+		t.Errorf("each environment does not report its own pool:\n%s", exposition(t, r))
+	}
+	r.PoolGone("eu-gpu")
+	if strings.Contains(exposition(t, r), "eu-gpu") {
+		t.Errorf("a deleted environment still reports its pool:\n%s", exposition(t, r))
 	}
 }
 
@@ -290,7 +299,7 @@ func TestLabelValuesAreBounded(t *testing.T) {
 	r.EventDelivered(metrics.OutcomeDropped)
 	r.StoreQuery(metrics.OpAcquire, time.Millisecond)
 	r.LeaseHeld(metrics.LeaseJournal, true)
-	r.PoolSize(1, 0)
+	r.PoolSize("default", 1, 0)
 
 	bounded := map[string][]string{
 		"endpoint":    metrics.Endpoints,
@@ -353,7 +362,7 @@ func TestConcurrentRecordingIsSafe(t *testing.T) {
 			for range 50 {
 				r.Request("/v1/sandboxes", "2xx", "")
 				r.LeaseHeld(metrics.LeaseReaper, true)
-				r.PoolSize(1, 1)
+				r.PoolSize("default", 1, 1)
 				r.StoreQuery(metrics.OpLoad, time.Millisecond)
 			}
 		})

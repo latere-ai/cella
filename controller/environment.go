@@ -379,6 +379,7 @@ func (c *Controller) DeleteEnvironment(ctx context.Context, name string) error {
 	}
 	delete(c.environments, name)
 	delete(c.drivers, name)
+	c.metrics.PoolGone(name)
 	// The streams the environment's workers opened end with the object, so a
 	// worker of an environment that no longer exists is not left holding one.
 	if c.releaseDriver != nil {

@@ -100,7 +100,8 @@ type Registry struct {
 	// loop that does not exist.
 	mu     sync.Mutex
 	leases map[string]bool
-	pool   map[string]int
+	// pool is keyed by environment and state.
+	pool map[[2]string]int
 	// gateways is the hub's connection count, attached after construction
 	// because the hub is built after the registry. Its family is registered
 	// on the first attachment and never again.
@@ -117,7 +118,7 @@ func New(o Options) *Registry {
 		environment: o.Environment,
 		driver:      o.Driver,
 		leases:      map[string]bool{},
-		pool:        map[string]int{},
+		pool:        map[[2]string]int{},
 	}
 	counter := func(name string) *pkgmetrics.Counter { return reg.Counter(name, help[name]) }
 	histogram := func(name string, buckets []float64) *pkgmetrics.Histogram {
@@ -228,9 +229,9 @@ func (r *Registry) gauges(o Options) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		out := make([]pkgmetrics.LabeledValue, 0, len(r.pool))
-		for state, n := range r.pool {
+		for key, n := range r.pool {
 			out = append(out, pkgmetrics.LabeledValue{
-				Labels: map[string]string{"environment": r.environment, "state": state},
+				Labels: map[string]string{"environment": key[0], "state": key[1]},
 				Value:  float64(n),
 			})
 		}
@@ -366,13 +367,21 @@ func (r *Registry) PoolAdoption(outcome string) {
 	r.adoptions.Inc(map[string]string{"outcome": outcome})
 }
 
-// PoolSize is the refill loop reporting what it found, since a scrape cannot
-// ask the driver for it.
-func (r *Registry) PoolSize(ready, filling int) {
+// PoolSize is the refill loop reporting what it found in one environment,
+// since a scrape cannot ask the driver for it.
+func (r *Registry) PoolSize(environment string, ready, filling int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.pool[PoolReady] = ready
-	r.pool[PoolFilling] = filling
+	r.pool[[2]string{environment, PoolReady}] = ready
+	r.pool[[2]string{environment, PoolFilling}] = filling
+}
+
+// PoolGone drops the size of the pool of an environment that was deleted.
+func (r *Registry) PoolGone(environment string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.pool, [2]string{environment, PoolReady})
+	delete(r.pool, [2]string{environment, PoolFilling})
 }
 
 // SandboxPreempted counts one sandbox the scheduler stopped to place one of

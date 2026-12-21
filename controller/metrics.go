@@ -26,9 +26,11 @@ type Metrics interface {
 	// PoolAdoption counts a create against the environment's pool. It is
 	// called only where the environment keeps one.
 	PoolAdoption(outcome string)
-	// PoolSize is the refill loop reporting what it found. A scrape cannot
-	// ask for it: reading the pool is a driver call.
-	PoolSize(ready, filling int)
+	// PoolSize is the refill loop reporting what it found in one
+	// environment. A scrape cannot ask for it: reading the pool is a driver
+	// call. PoolGone ends that environment's report when it is deleted.
+	PoolSize(environment string, ready, filling int)
+	PoolGone(environment string)
 	// ReaperAction counts one lifecycle rule the reaper enforced, by the
 	// rule's reason and what it did.
 	ReaperAction(rule, action string)
@@ -80,7 +82,8 @@ type nopMetrics struct{}
 
 func (nopMetrics) SandboxCreated(string, time.Duration) {}
 func (nopMetrics) PoolAdoption(string)                  {}
-func (nopMetrics) PoolSize(int, int)                    {}
+func (nopMetrics) PoolSize(string, int, int)            {}
+func (nopMetrics) PoolGone(string)                      {}
 func (nopMetrics) ReaperAction(string, string)          {}
 func (nopMetrics) RecoveryAttempt(string)               {}
 func (nopMetrics) TokenReminted()                       {}

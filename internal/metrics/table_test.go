@@ -165,7 +165,7 @@ func TestEveryRegisteredRowHasHelp(t *testing.T) {
 		},
 	})
 	r.LeaseHeld(metrics.LeaseReaper, true)
-	r.PoolSize(0, 0)
+	r.PoolSize("default", 0, 0)
 	out := exposition(t, r)
 	for _, row := range metrics.Table {
 		if row.Await != "" {

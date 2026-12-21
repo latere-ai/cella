@@ -20,7 +20,8 @@ type recorder struct {
 	mu        sync.Mutex
 	creates   [][2]any // pool label, duration
 	adoptions []string
-	pool      [][2]int
+	pool      [][3]any // environment, ready, filling
+	poolsGone []string
 	actions   [][2]string
 	recovery  []string
 	reminted  int
@@ -38,10 +39,15 @@ func (r *recorder) PoolAdoption(outcome string) {
 	defer r.mu.Unlock()
 	r.adoptions = append(r.adoptions, outcome)
 }
-func (r *recorder) PoolSize(ready, filling int) {
+func (r *recorder) PoolSize(environment string, ready, filling int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.pool = append(r.pool, [2]int{ready, filling})
+	r.pool = append(r.pool, [3]any{environment, ready, filling})
+}
+func (r *recorder) PoolGone(environment string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.poolsGone = append(r.poolsGone, environment)
 }
 func (r *recorder) ReaperAction(rule, action string) {
 	r.mu.Lock()
@@ -193,8 +199,8 @@ func TestRefillReportsThePoolSize(t *testing.T) {
 	if len(rec.pool) != 2 {
 		t.Fatalf("two ticks reported %d pool sizes", len(rec.pool))
 	}
-	if rec.pool[1] != [2]int{2, 0} {
-		t.Errorf("the second tick reported %v, want two ready and none filling", rec.pool[1])
+	if rec.pool[1] != [3]any{"default", 2, 0} {
+		t.Errorf("the second tick reported %v, want two ready and none filling in the default environment", rec.pool[1])
 	}
 }
 

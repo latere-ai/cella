@@ -124,7 +124,8 @@ func (c *Controller) refillEnvironment(ctx context.Context, environment string) 
 	keep, drop := c.sortPool(pool, entries, now)
 	target := poolTarget(pool, capacity, live)
 	keep, drop = takeSurplus(keep, drop, target)
-	c.metrics.PoolSize(readyFilling(keep))
+	ready, filling := readyFilling(keep)
+	c.metrics.PoolSize(environment, ready, filling)
 	acted := 0
 	var failed error
 	shape := poolShape(pool)

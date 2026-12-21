@@ -642,8 +642,9 @@ func TestASpawnRunsWhereItsParentRuns(t *testing.T) {
 // is refused as in use rather than left with sandboxes nothing drives.
 func TestDeleteEnvironment(t *testing.T) {
 	var released atomic.Bool
+	rec := &recorder{}
 	c, _, w, _ := twoEnvironments(t, Options{
-		ReleaseDriver: func(v1.Environment) { released.Store(true) },
+		ReleaseDriver: func(v1.Environment) { released.Store(true) }, Metrics: rec,
 	})
 	applyWorker(t, c, "eu-gpu")
 	ready(t, c, w, "eu-gpu")
@@ -670,6 +671,9 @@ func TestDeleteEnvironment(t *testing.T) {
 	}
 	if !released.Load() {
 		t.Errorf("the delete left the environment's workers holding their streams")
+	}
+	if !slices.Equal(rec.poolsGone, []string{"eu-gpu"}) {
+		t.Errorf("the pools reported gone are %v, want the deleted environment's", rec.poolsGone)
 	}
 	if _, err = c.GetEnvironment("eu-gpu"); !errors.Is(err, ErrNoEnvironment) {
 		t.Errorf("the deleted environment still reads: %v", err)
