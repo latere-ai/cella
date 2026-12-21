@@ -42,6 +42,8 @@ refused before it is pushed.
   output nobody read.** Closing such a command waited for its reader.
 - **`logs --tail` on the local runtime shows the last lines** after a line
   longer than 1 MiB.
+- **A command past its timeout says so on the local runtime.** It answered
+  that the command was lost with the process that held it.
 
 ## v0.26.1 - 2026-12-12
 

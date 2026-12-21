@@ -121,7 +121,9 @@ type detachedExec struct {
 	stdout, stderr *follower
 
 	once sync.Once
-	done chan struct{}
+	// ending is set before the stage is stopped, and done closes after it.
+	ending atomic.Bool
+	done   chan struct{}
 	// why is what ended the command before it ended on its own: the
 	// caller's context, its timeout, or a close.
 	why error
@@ -151,6 +153,10 @@ func (e *detachedExec) Wait(ctx context.Context) (int, error) {
 			return 0, err
 		}
 		switch {
+		case !status.Running && e.ending.Load():
+			// The stop ended it, whatever its stage reads as.
+			<-e.done
+			return 0, e.why
 		case status.Gone:
 			return -1, ErrLost
 		case !status.Running:
@@ -180,6 +186,7 @@ func (e *detachedExec) end(ctx context.Context, why error) error {
 	var err error
 	e.once.Do(func() {
 		e.why = why
+		e.ending.Store(true)
 		err = e.d.sandbox.Stop(context.WithoutCancel(ctx), e.handle)
 		e.forget()
 		close(e.done)

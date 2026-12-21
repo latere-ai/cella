@@ -144,6 +144,35 @@ func TestAnAttachedCommandNobodyReadsEnds(t *testing.T) {
 	}
 }
 
+// TestACommandPastItsTimeoutSaysSo: a detached command its timeout or its
+// caller ended answers that, however its stage went.
+func TestACommandPastItsTimeoutSaysSo(t *testing.T) {
+	shim(t)
+	h := newHost(t)
+	d := h.open(t, Options{Lookup: os.LookupEnv})
+	sandbox(t, d, driver.CreateSpec{ID: "sbx_late"})
+	for name, script := range map[string]string{
+		"ended at once":       "sleep 30",
+		"holding on to a job": "trap '' TERM; sleep 30",
+	} {
+		e, err := d.Exec(t.Context(), "sbx_late", driver.ExecRequest{Command: []string{"/bin/sh", "-c", script}, Timeout: 200 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, err := e.Wait(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s: a command past its timeout answered %d, %v", name, code, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		if e, err = d.Exec(ctx, "sbx_late", driver.ExecRequest{Command: []string{"/bin/sh", "-c", script}}); err != nil {
+			t.Fatal(err)
+		}
+		time.AfterFunc(200*time.Millisecond, cancel)
+		if code, err := e.Wait(t.Context()); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: a command whose caller left answered %d, %v", name, code, err)
+		}
+	}
+}
+
 // TestLostStages: a main stage that left no status fails the sandbox with
 // the reason Lost, a detached command that left none answers ErrLost, and a
 // stage handle that does not read is an error on every call that observes it.
