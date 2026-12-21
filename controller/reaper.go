@@ -456,6 +456,11 @@ func (c *Controller) recordEnd(ctx context.Context, listed driver.State) (bool, 
 	if err != nil {
 		return false, err
 	}
+	if since := obj.Status.StoppedAt; obj.Status.Phase == PhaseStarting && !since.IsZero() && state.StoppedAt.Equal(since) {
+		// The end the start began from: the runtime does not report the
+		// start yet.
+		return false, nil
+	}
 	read := c.present(clone(obj), state, d)
 	if !ended(read.Status.Phase) {
 		return false, nil

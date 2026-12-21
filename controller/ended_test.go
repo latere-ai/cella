@@ -4,6 +4,7 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -98,22 +99,54 @@ func TestAWorkloadThatEndedIsRecorded(t *testing.T) {
 	}
 }
 
-// TestAStartThatEndedAtOnceIsRecorded: a start whose workload ended before it
-// was read is written Starting, which holds the slot, and the next pass
-// writes the end.
-func TestAStartThatEndedAtOnceIsRecorded(t *testing.T) {
-	c, d, _, st := recovering(t, true, Options{})
+// afterStart is a runtime a start of which leaves the sandbox as a case says.
+type afterStart struct {
+	*fakeDriver
+	leave func(id string)
+}
+
+func (d afterStart) Start(_ context.Context, id string) error {
+	d.leave(id)
+	return nil
+}
+
+// TestAStartIsNotEndedByTheEndItBeganFrom: a start whose read does not show
+// it running is written Starting, which holds the slot. Where the runtime
+// still reports the end the start began from, no pass writes that end again;
+// where the workload ended anew, the next pass writes that one.
+func TestAStartIsNotEndedByTheEndItBeganFrom(t *testing.T) {
+	clock, st := newClock(), newDurable(true)
+	fake := newDriver(clock)
+	d := afterStart{fakeDriver: fake, leave: func(string) {}}
+	c := withDriver(t, st, &d, clock, Options{})
 	id := created(t, c, "job").Status.ID
-	c.mu.Lock()
-	obj := c.objects[id]
-	obj.Status.Phase, obj.Status.Reason = PhaseStarting, ""
-	c.objects[id] = obj
-	c.mu.Unlock()
 	code := 1
-	endWorkload(d, id, PhaseFailed, "Error", &code)
+	endWorkload(fake, id, PhaseFailed, "Error", &code)
+	reap(t, c, 1)
+
+	clock.Advance(time.Minute)
+	if got, err := c.Start(t.Context(), id, 0); err != nil || got.Status.Phase != PhaseStarting {
+		t.Fatalf("a start the runtime does not show yet: %s, %v, want Starting", got.Status.Phase, err)
+	}
 	reap(t, c, 2)
-	if got := read(t, c, id).Status; got.Phase != PhaseFailed || got.Reason != "Error" || st.count(id, MutationFailed) != 1 {
-		t.Fatalf("the record says %s %q; journal %v", got.Phase, got.Reason, st.mutations(id))
+	if got := read(t, c, id).Status.Phase; got != PhaseStarting || st.count(id, MutationFailed) != 1 {
+		t.Fatalf("a pass before the runtime shows the start left the record %s; journal %v", got, st.mutations(id))
+	}
+	clock.Advance(time.Minute)
+	endWorkload(fake, id, PhaseFailed, "Error", &code)
+	reap(t, c, 2)
+	if got := read(t, c, id).Status.Phase; got != PhaseFailed || st.count(id, MutationFailed) != 2 {
+		t.Fatalf("the end of the started workload left the record %s; journal %v", got, st.mutations(id))
+	}
+
+	clock.Advance(time.Minute)
+	d.leave = func(id string) { endWorkload(fake, id, PhaseFailed, "Error", &code) }
+	if got, err := c.Start(t.Context(), id, 0); err != nil || got.Status.Phase != PhaseStarting {
+		t.Fatalf("a start whose workload ended at once: %s, %v, want Starting", got.Status.Phase, err)
+	}
+	reap(t, c, 2)
+	if got := read(t, c, id).Status.Phase; got != PhaseFailed || st.count(id, MutationFailed) != 3 {
+		t.Fatalf("a workload that ended as it was started left the record %s; journal %v", got, st.mutations(id))
 	}
 }
 

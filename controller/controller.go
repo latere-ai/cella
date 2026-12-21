@@ -1430,8 +1430,8 @@ func (c *Controller) Start(ctx context.Context, id string, max int) (v1.Sandbox,
 	// whose read does not yet show a start it took, is written Starting, the
 	// phase design 005 gives a start. A read that says Failed after a start
 	// the driver took is either that or a workload that ended again at
-	// once, and the two are not told apart here: the record holds the slot,
-	// and the next read of the sandbox says which.
+	// once: the record holds the slot and keeps the instant of the end the
+	// start began from, and the reaper writes only a later end.
 	read, rerr := c.refresh(ctx, obj)
 	if rerr != nil {
 		c.log.WarnContext(ctx, "a started sandbox could not be read after its start", "sandbox", id, "err", rerr)
@@ -1444,6 +1444,7 @@ func (c *Controller) Start(ctx context.Context, id string, max int) (v1.Sandbox,
 	c.reopen(&read)
 	if rerr != nil || read.Status.Phase == driver.Stopped || read.Status.Phase == PhaseFailed {
 		read.Status.Phase, read.Status.Reason, read.Status.ExitCode = PhaseStarting, "", nil
+		read.Status.StoppedAt = obj.Status.StoppedAt
 	}
 	if err := c.persist(ctx, read, MutationStarted); err != nil {
 		// The record still says Stopped or Failed, which take no slot, so

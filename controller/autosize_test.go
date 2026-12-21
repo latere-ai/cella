@@ -2357,8 +2357,9 @@ func TestAWorkloadKilledAtEveryStartIsLeftFailed(t *testing.T) {
 	if n := len(d.started()) - base; n != autosize.SameSizeRestarts {
 		t.Fatalf("the control plane started the sandbox %d times at the size it holds, want %d and no more", n, autosize.SameSizeRestarts)
 	}
-	if n := len(events.of(MutationFailed)) + len(events.resized()); n != 0 {
-		t.Fatalf("giving up recorded %d failures and changes of size, want the condition alone", n)
+	reap(t, c, 2)
+	if failed, resized := len(events.of(MutationFailed)), len(events.resized()); failed != 1 || resized != 0 {
+		t.Fatalf("giving up recorded %d failures and %d changes of size, want one failure and no change", failed, resized)
 	}
 
 	// A client's start is taken, and the control plane counts anew: the
