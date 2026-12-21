@@ -80,6 +80,8 @@ refused before it is pushed.
   A helper Pod left behind by a control plane that went away in the middle
   of a file operation goes before the sandbox's volume, and the cluster ends
   one by itself after 6 hours.
+- **File operations on a stopped sandbox take turns on Kubernetes.** Each
+  runs in a helper Pod of its own that is there until the operation ends.
 
 ## v0.26.1 - 2026-12-12
 

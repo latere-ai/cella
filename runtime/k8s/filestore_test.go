@@ -330,7 +330,7 @@ func TestFileStoreUsesAHelperWhileStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	pod := h.exec.last().pod
-	if pod != objectName(id)+"-files" {
+	if !strings.HasPrefix(pod, objectName(id)+"-files-") {
 		t.Fatalf("a stopped sandbox ran the program in %q", pod)
 	}
 	pods, err := h.cs.CoreV1().Pods(namespace).List(t.Context(), metav1.ListOptions{})

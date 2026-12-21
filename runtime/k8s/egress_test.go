@@ -92,6 +92,13 @@ func (o *order) index(write string) int {
 	return slices.Index(o.writes, write)
 }
 
+// indexPrefix is where the first write that begins so came, or -1.
+func (o *order) indexPrefix(write string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.IndexFunc(o.writes, func(w string) bool { return strings.HasPrefix(w, write) })
+}
+
 // TestEgressModesFollowTheGateway: the three modes are declared once the
 // gateway's Pods are named, because then every sandbox runs under the rule
 // that leaves the gateway as its only way out, and none is declared without
@@ -399,8 +406,7 @@ func TestTheFileHelperRunsUnderTheSandboxRule(t *testing.T) {
 	if labels[labelSandbox] != id || labels[labelID] != "" {
 		t.Fatalf("the helper is labeled %v, want the sandbox label and no id", labels)
 	}
-	helper := objectName(id) + "-files"
-	rule, pod := o.index("create networkpolicies "+sandboxRuleName(id)), o.index("create pods "+helper)
+	rule, pod := o.index("create networkpolicies "+sandboxRuleName(id)), o.indexPrefix("create pods "+objectName(id)+"-files-")
 	if rule < 0 || pod < 0 || rule > pod {
 		t.Fatalf("the writes were %v; the rule comes before the helper", o.writes)
 	}

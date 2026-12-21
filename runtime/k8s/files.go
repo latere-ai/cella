@@ -6,6 +6,7 @@ package k8s
 import (
 	"archive/tar"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	driver "latere.ai/x/cella/runtime"
@@ -160,19 +160,88 @@ func (d *Driver) wrapExec(err error, diagnostic *tail) error {
 // a stopped one gets a helper built from its own image with the same hardening
 // and the same claim, which is deleted when the transfer ends. A sandbox whose
 // Pod is still starting is ErrNotRunning: its container is not there to exec
-// into, and a helper would race the Pod for the claim it is attaching.
+// into, and a helper would race the Pod for the claim it is attaching. The
+// transfers of one stopped sandbox take turns, each with a helper of its own.
 func (d *Driver) transferPod(ctx context.Context, id string, spec driver.CreateSpec) (string, func(), error) {
-	pod, err := d.getPod(ctx, id)
+	if name, err := d.ownPod(ctx, id); err != nil || name != "" {
+		return name, func() {}, err
+	}
+	done, err := d.helperTurn(ctx, id)
 	if err != nil {
 		return "", nil, err
 	}
-	if pod != nil && pod.DeletionTimestamp == nil {
-		if _, _, ended := terminated(pod); !ended {
-			if !started(pod) {
-				return "", nil, startingErr(pod)
-			}
-			return pod.Name, func() {}, nil
+	name, release, err := d.startHelper(ctx, id, spec)
+	if err != nil {
+		done()
+		return "", nil, err
+	}
+	return name, func() { release(); done() }, nil
+}
+
+// ownPod names the sandbox's own Pod while a transfer can run in it, and is
+// empty while the sandbox is stopped.
+func (d *Driver) ownPod(ctx context.Context, id string) (string, error) {
+	pod, err := d.getPod(ctx, id)
+	if err != nil || pod == nil || pod.DeletionTimestamp != nil {
+		return "", err
+	}
+	if _, _, ended := terminated(pod); ended {
+		return "", nil
+	}
+	if !started(pod) {
+		return "", startingErr(pod)
+	}
+	return pod.Name, nil
+}
+
+// turn is the place the transfers of one stopped sandbox wait for, and how
+// many hold it or wait for it.
+type turn struct {
+	place chan struct{}
+	users int
+}
+
+// helperTurn waits until no other transfer of the sandbox runs in a helper,
+// and answers what ends this one's turn.
+func (d *Driver) helperTurn(ctx context.Context, id string) (func(), error) {
+	d.turnsMu.Lock()
+	t := d.turns[id]
+	if t == nil {
+		t = &turn{place: make(chan struct{}, 1)}
+		d.turns[id] = t
+	}
+	t.users++
+	d.turnsMu.Unlock()
+	leave := func() {
+		d.turnsMu.Lock()
+		defer d.turnsMu.Unlock()
+		if t.users--; t.users == 0 {
+			delete(d.turns, id)
 		}
+	}
+	select {
+	case t.place <- struct{}{}:
+		return func() { <-t.place; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, ctx.Err()
+	}
+}
+
+// startHelper starts the helper of the transfer whose turn it is, or names
+// the sandbox's own Pod when it was started while the transfer waited.
+func (d *Driver) startHelper(ctx context.Context, id string, spec driver.CreateSpec) (string, func(), error) {
+	if name, err := d.ownPod(ctx, id); err != nil || name != "" {
+		return name, func() {}, err
+	}
+	// Nor does a helper start for a sandbox deleted while the transfer waited.
+	if _, err := d.getClaim(ctx, id); err != nil {
+		return "", nil, err
+	}
+	// One control plane writes at a time and this transfer has the turn, so
+	// a helper that exists was left behind. It may hold the claim to its node.
+	if err := d.deleteHelpers(ctx, id); err != nil {
+		return "", nil, err
 	}
 	helper, err := d.helperPod(id, spec)
 	if err != nil {
@@ -190,17 +259,7 @@ func (d *Driver) transferPod(ctx context.Context, id string, spec driver.CreateS
 		}
 	}
 	if _, err := d.cs.CoreV1().Pods(d.opts.Namespace).Create(ctx, helper, metav1.CreateOptions{}); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return "", nil, fmt.Errorf("helper pod create: %w", err)
-		}
-		// A helper the previous transfer left behind is not reused: its
-		// readiness is unknown and its deletion may be under way.
-		if err := d.deletePodNamed(ctx, helper.Name); err != nil {
-			return "", nil, err
-		}
-		if _, err := d.cs.CoreV1().Pods(d.opts.Namespace).Create(ctx, helper, metav1.CreateOptions{}); err != nil {
-			return "", nil, fmt.Errorf("helper pod create: %w", err)
-		}
+		return "", nil, fmt.Errorf("helper pod create: %w", err)
 	}
 	if err := d.waitPodReady(ctx, helper.Name); err != nil {
 		release()
@@ -226,7 +285,8 @@ func (d *Driver) deleteHelpers(ctx context.Context, id string) error {
 // helperPod renders the transfer Pod: the sandbox's image and baseline, its
 // claim, and a command that waits. It carries no id label, so List never reads
 // it as the sandbox's Pod, and the sandbox label, so the sandbox's network
-// rule confines it as it confines the sandbox.
+// rule confines it as it confines the sandbox. Its name is its own, so its
+// transfer never deletes another's.
 func (d *Driver) helperPod(id string, spec driver.CreateSpec) (*corev1.Pod, error) {
 	// It carries no identity and no gateway either: a transfer reaches the
 	// claim's files and never the sandbox's token, credential or authority.
@@ -240,7 +300,7 @@ func (d *Driver) helperPod(id string, spec driver.CreateSpec) (*corev1.Pod, erro
 	if err != nil {
 		return nil, err
 	}
-	pod.Name = objectName(id) + "-files"
+	pod.Name = objectName(id) + "-files-" + strings.ToLower(rand.Text()[:8])
 	pod.Labels = map[string]string{labelManagedBy: managedValue, labelHelper: id, labelSandbox: id}
 	pod.Annotations = map[string]string{annOwner: spec.Owner, annImage: spec.Image}
 	life := int64(helperLife / time.Second)

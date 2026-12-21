@@ -13,11 +13,11 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	driver "latere.ai/x/cella/runtime"
@@ -242,12 +242,11 @@ func TestFilesWhileStopped(t *testing.T) {
 	if err := h.ImportTar(t.Context(), id, driver.DefaultWorkdir, bytes.NewReader(archive(t, entry{name: "kept.txt", body: "kept"}))); err != nil {
 		t.Fatalf("ImportTar while stopped: %v", err)
 	}
-	helper := objectName(id) + "-files"
-	if ran != helper {
-		t.Fatalf("the transfer ran in %q, want the helper %q", ran, helper)
+	if want := objectName(id) + "-files-"; !strings.HasPrefix(ran, want) {
+		t.Fatalf("the transfer ran in %q, want a helper named %q", ran, want)
 	}
-	if _, err := h.cs.CoreV1().Pods(namespace).Get(t.Context(), helper, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("the helper survived the transfer: %v", err)
+	if left := h.helpers(t, id); len(left) != 0 {
+		t.Fatalf("the helper survived the transfer: %v", left)
 	}
 	// The sandbox is still stopped: the helper was never its Pod.
 	state, err := h.Inspect(t.Context(), id)
@@ -303,15 +302,12 @@ func TestHelperPodReplacesOneLeftBehind(t *testing.T) {
 	if err := h.Stop(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	leftover := podWith(objectName(id)+"-files", corev1.PodStatus{Phase: corev1.PodRunning})
-	if _, err := h.cs.CoreV1().Pods(namespace).Create(t.Context(), leftover, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	h.leaveHelper(t, id)
 	if err := h.ExportTar(t.Context(), id, nil, io.Discard); err != nil {
 		t.Fatalf("ExportTar with a helper left behind: %v", err)
 	}
-	if _, err := h.cs.CoreV1().Pods(namespace).Get(t.Context(), leftover.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("the helper survived: %v", err)
+	if left := h.helpers(t, id); len(left) != 0 {
+		t.Fatalf("the helper survived: %v", left)
 	}
 }
 
@@ -362,6 +358,82 @@ func TestDeleteTakesAHelperLeftBehind(t *testing.T) {
 	}
 	if left := h.helpers(t, id); len(left) != 0 {
 		t.Errorf("the sandbox is deleted and %v still runs", left)
+	}
+}
+
+// TestTransfersOfAStoppedSandboxTakeTurns: each runs in a helper that is
+// there until it ends, whatever others ask of the sandbox meanwhile.
+func TestTransfersOfAStoppedSandboxTakeTurns(t *testing.T) {
+	h := newHarness(t)
+	const id = "sbx_turns"
+	h.created(t, spec(id))
+	if err := h.Stop(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var pods []string
+	began, proceed := make(chan struct{}), make(chan struct{})
+	h.exec.handle = func(_ context.Context, c execCall, _ io.Reader, _, _ io.Writer) error {
+		mu.Lock()
+		pods = append(pods, c.pod)
+		first := len(pods) == 1
+		mu.Unlock()
+		if first {
+			close(began)
+			<-proceed
+		}
+		if left := h.helpers(t, id); !slices.Equal(left, []string{c.pod}) {
+			t.Errorf("the cluster holds the helpers %v while a transfer runs in %s", left, c.pod)
+		}
+		return nil
+	}
+	done := make(chan error, 3)
+	mkdir := func(ctx context.Context, name string) { done <- h.Mkdir(ctx, id, workspace+"/"+name) }
+	go mkdir(t.Context(), "one")
+	<-began
+	go mkdir(t.Context(), "two")
+	// One whose caller stops waiting gives its place up.
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if err := h.Mkdir(ctx, id, workspace+"/three"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a transfer whose caller stopped waiting answered %v", err)
+	}
+	close(proceed)
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if len(pods) != 2 || pods[0] == pods[1] {
+		t.Errorf("the transfers ran in %v, want a helper each", pods)
+	}
+	if left := h.helpers(t, id); len(left) != 0 {
+		t.Errorf("the helpers %v outlived their transfers", left)
+	}
+	if len(h.turns) != 0 {
+		t.Errorf("%d sandboxes are still waited for", len(h.turns))
+	}
+
+	// A transfer that waited while the sandbox was deleted starts nothing.
+	release, err := h.helperTurn(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go mkdir(t.Context(), "late")
+	for waiting := 0; waiting < 2; time.Sleep(time.Millisecond) {
+		h.turnsMu.Lock()
+		waiting = h.turns[id].users
+		h.turnsMu.Unlock()
+	}
+	if err = h.Delete(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if err = <-done; !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("a transfer in a deleted sandbox answered %v", err)
+	}
+	if len(pods) != 2 {
+		t.Errorf("a deleted sandbox got a helper: %v", pods)
 	}
 }
 
@@ -436,8 +508,8 @@ func TestFilesWhileStarting(t *testing.T) {
 	if n := h.exec.count(); n != 0 {
 		t.Fatalf("a starting sandbox ran %d commands: %+v", n, h.exec.ran())
 	}
-	if _, err := h.cs.CoreV1().Pods(namespace).Get(t.Context(), objectName(id)+"-files", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("a starting sandbox got a helper Pod: %v", err)
+	if left := h.helpers(t, id); len(left) != 0 {
+		t.Fatalf("a starting sandbox got a helper Pod: %v", left)
 	}
 }
 
@@ -454,8 +526,8 @@ func TestHelperPodThatNeverStarts(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ImagePullBackOff") {
 		t.Fatalf("ExportTar = %v, want the helper's own state", err)
 	}
-	if _, err := h.cs.CoreV1().Pods(namespace).Get(t.Context(), objectName(id)+"-files", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
-		t.Fatalf("a helper that never started was left behind: %v", err)
+	if left := h.helpers(t, id); len(left) != 0 {
+		t.Fatalf("a helper that never started was left behind: %v", left)
 	}
 }
 

@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -235,6 +236,10 @@ type Driver struct {
 	memory  atomic.Bool
 	// watching is true while a recheck of the two runs.
 	watching atomic.Bool
+	// turns holds, by sandbox, the transfers that run in a helper Pod or
+	// wait to.
+	turnsMu sync.Mutex
+	turns   map[string]*turn
 }
 
 var _ driver.Driver = (*Driver)(nil)
@@ -274,7 +279,7 @@ func New(opts Options) (*Driver, error) {
 			return nil, fmt.Errorf("kubernetes client: %w", err)
 		}
 	}
-	d := &Driver{opts: opts, cs: cs}
+	d := &Driver{opts: opts, cs: cs, turns: map[string]*turn{}}
 	if cfg != nil {
 		d.stream = &spdy{cfg: cfg, cs: cs, namespace: opts.Namespace}
 		forward, err := newPortForward(cfg, opts.Namespace)
