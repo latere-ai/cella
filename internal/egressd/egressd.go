@@ -219,8 +219,10 @@ func (g *Gateway) Run(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Close stops both doors. A connection in flight is given the drain period,
-// after which it is cut: a tunnel has no request boundary to wait for.
+// Close stops both doors. A request the reverse door is answering is given
+// the drain period, after which it is cut. A connection of the proxy door is
+// not waited for: it was taken over from the server, which no longer counts
+// it, and it ends with the process.
 func (g *Gateway) Close(ctx context.Context) {
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
 	defer cancel()
@@ -230,8 +232,8 @@ func (g *Gateway) Close(ctx context.Context) {
 	_ = g.reverse.Close()
 }
 
-// drainTimeout is how long an in-flight connection has when the gateway is
-// asked to stop, and tokenTimeout how long one mint at an oauth secret's
+// drainTimeout is how long a request on the reverse door has when the gateway
+// is asked to stop, and tokenTimeout how long one mint at an oauth secret's
 // endpoint has.
 const (
 	drainTimeout = 5 * time.Second
