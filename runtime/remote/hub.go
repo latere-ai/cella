@@ -274,24 +274,23 @@ func (h *Hub) registerLocked(environmentID string, r Registration, a Admission) 
 	if err != nil {
 		return Registered{}, replacement, nil, err
 	}
-	switch {
-	case !env.registered:
+	if !env.registered {
 		env.registration = Registration{
 			Driver: r.Driver, Isolation: r.Isolation, Capabilities: r.Capabilities,
 			Capacity: r.Capacity, Labels: maps.Clone(r.Labels), Version: r.Version,
 		}
 		env.registered = true
-	default:
-		// Several workers serve one environment and what it can do is what
-		// all of them can do: a caller gated on a capability must not reach
-		// a worker that does not provide it.
-		env.registration.Capabilities = intersect(env.registration.Capabilities, r.Capabilities)
 	}
 	id := r.Worker
 	if id == "" {
 		id = "wrk_" + h.newID()
 	}
 	now := h.now()
+	// A worker that reconnects registers under a new id, so the records of
+	// the streams that ended go once their lease has passed.
+	maps.DeleteFunc(env.workers, func(_ string, w *worker) bool {
+		return w.link == nil && w.lastHeartbeat.Before(now.Add(-h.offline))
+	})
 	w := &worker{id: id, replica: r.Version, lastHeartbeat: now, jti: a.JTI, declared: r, registered: now, ttl: a.TTL}
 	if r.Host != nil {
 		host := cloneHost(*r.Host)
@@ -367,7 +366,7 @@ func (h *Hub) liveWorkersLocked(env *environment, except string) []*worker {
 		case w.id == except:
 		case w.link != nil && !w.lastHeartbeat.Before(now.Add(-h.offline)):
 			out = append(out, w)
-		case w.link == nil && w.registered.After(now.Add(-pendingWindow)) && !w.ended:
+		case w.link == nil && w.registered.After(now.Add(-pendingWindow)) && !w.streamed && !w.ended:
 			out = append(out, w)
 		}
 	}
@@ -414,8 +413,7 @@ func (h *Hub) Revoke(jti string) int {
 	return len(links)
 }
 
-// Forget drops one worker's registration, which is what a clean disconnect
-// writes so the environment's phase moves at once.
+// Forget drops one worker's registration before its lease has passed.
 func (h *Hub) Forget(environmentID, workerID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -1006,6 +1004,17 @@ func (t *transport) Registration() (Registration, bool) {
 	env, held := t.hub.environments[t.environment]
 	if !held || !env.registered {
 		return Registration{}, false
+	}
+	// Several workers serve one environment and what it can do is what all
+	// of the live ones can do: a caller gated on a capability must not reach
+	// a worker that does not provide it. While none is live it is what they
+	// could do when it was last asked.
+	for i, w := range t.hub.liveWorkersLocked(env, "") {
+		if i == 0 {
+			env.registration.Capabilities = w.declared.Capabilities
+			continue
+		}
+		env.registration.Capabilities = intersect(env.registration.Capabilities, w.declared.Capabilities)
 	}
 	return env.registration, true
 }

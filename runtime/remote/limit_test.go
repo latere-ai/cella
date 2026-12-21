@@ -116,6 +116,24 @@ func TestTheHubHoldsTheWorkerLimit(t *testing.T) {
 	}
 }
 
+// TestAWorkerThatLeftHoldsNoPlace: a worker whose stream ended is not live,
+// so a worker with another key takes its place at once.
+func TestAWorkerThatLeftHoldsNoPlace(t *testing.T) {
+	hub := remote.NewHub(remote.HubOptions{Offline: time.Minute})
+	reg := remote.Registration{Driver: "native", Isolation: "none", Host: hostA}
+	first, _, err := hub.RegisterWith("env_one", reg, remote.Admission{JTI: "key-a", MaxWorkers: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := openStream(t, hub, "env_one", first.Worker, remote.ServeOptions{})
+	connected(t, hub, "env_one", 1)
+	_ = s.conn.Close()
+	connected(t, hub, "env_one", 0)
+	if _, rep, err := hub.RegisterWith("env_one", reg, remote.Admission{JTI: "key-b", MaxWorkers: 1}); err != nil || rep != nil {
+		t.Errorf("another key after the worker left answered %+v, %v", rep, err)
+	}
+}
+
 // TestAWorkerEndedBeforeItsStreamOpensIsToldOnIt: a registration replaced,
 // revoked or deleted before its stream opened has that stream closed with the
 // reason as soon as its hello arrives, and only once, rather than refused as

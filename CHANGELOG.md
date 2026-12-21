@@ -48,6 +48,9 @@ refused before it is pushed.
   command is closed.** It stayed until the sandbox was deleted.
 - **A command that finished just before its worker's connection dropped
   reports its exit code** instead of a lost connection.
+- **An environment can do what its live workers can do.** A worker that left,
+  such as one of an older release, no longer holds back what the environment
+  offers, and no longer takes a place under `spec.workers.max`.
 
 ## v0.26.1 - 2026-12-12
 

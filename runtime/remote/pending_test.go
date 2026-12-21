@@ -6,12 +6,15 @@ package remote_test
 import (
 	"bytes"
 	"log/slog"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	v1 "latere.ai/x/cella/manifest/v1"
+	driver "latere.ai/x/cella/runtime"
 	"latere.ai/x/cella/runtime/remote"
 )
 
@@ -72,6 +75,90 @@ func TestARegistrationIsPendingUntilItsStreamOpens(t *testing.T) {
 	mu.Unlock()
 	if pendingOf(t, hub, "env_a", waiting.Worker) {
 		t.Error("a registration past the pending window with no stream is still pending")
+	}
+}
+
+// TestCapabilitiesFollowTheLiveWorkers: an environment can do what every live
+// worker on it can do. One that left no longer holds it back, and while none
+// is live it keeps what it could do last.
+func TestCapabilitiesFollowTheLiveWorkers(t *testing.T) {
+	hub := remote.NewHub(remote.HubOptions{Offline: time.Minute})
+	serve := func(c driver.Capabilities) *stream {
+		t.Helper()
+		w, err := hub.Register("env_a", remote.Registration{Driver: "podman", Isolation: v1.IsolationContainer, Capabilities: c})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return openStream(t, hub, "env_a", w.Worker, remote.ServeOptions{})
+	}
+	holds := func(what string, workers int, want driver.Capabilities) {
+		t.Helper()
+		connected(t, hub, "env_a", workers)
+		r, held := hub.Transport("env_a").Registration()
+		if !held || !reflect.DeepEqual(r.Capabilities, want) {
+			t.Errorf("%s the environment reports %+v, want %+v", what, r.Capabilities, want)
+		}
+	}
+	files := driver.Capabilities{Files: true}
+	both := driver.Capabilities{Files: true, Attach: true, Egress: []v1.EgressMode{v1.EgressAllowlist}}
+
+	older := serve(files)
+	holds("with a worker that has no terminal", 1, files)
+	newer := serve(both)
+	holds("with two workers", 2, files)
+	_ = older.conn.Close()
+	holds("once the worker with no terminal has left", 1, both)
+	_ = newer.conn.Close()
+	holds("with no worker", 0, both)
+	serve(files)
+	holds("with the worker with no terminal back", 1, files)
+}
+
+// TestAStreamThatEndedLeavesNoRecord: a worker's record is kept for its lease
+// after its stream ended, and goes with the next registration after that.
+func TestAStreamThatEndedLeavesNoRecord(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Now()
+	hub := remote.NewHub(remote.HubOptions{Offline: time.Minute, Now: func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}})
+	registration := remote.Registration{Driver: "podman", Isolation: v1.IsolationContainer}
+	for range 5 {
+		w, err := hub.Register("env_a", registration)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := openStream(t, hub, "env_a", w.Worker, remote.ServeOptions{})
+		connected(t, hub, "env_a", 1)
+		_ = s.conn.Close()
+		connected(t, hub, "env_a", 0)
+	}
+	live, err := hub.Register("env_a", registration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openStream(t, hub, "env_a", live.Worker, remote.ServeOptions{})
+	connected(t, hub, "env_a", 1)
+	if n := len(hub.Workers("env_a")); n != 6 {
+		t.Errorf("inside their lease the hub holds %d records, want 6", n)
+	}
+	mu.Lock()
+	now = now.Add(2 * time.Minute)
+	mu.Unlock()
+	next, err := hub.Register("env_a", registration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []string
+	for _, w := range hub.Workers("env_a") {
+		held = append(held, w.Worker)
+	}
+	want := []string{live.Worker, next.Worker}
+	slices.Sort(want)
+	if !slices.Equal(held, want) {
+		t.Errorf("after their lease the hub holds %v, want the worker with a stream and the new one, %v", held, want)
 	}
 }
 
