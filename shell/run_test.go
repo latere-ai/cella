@@ -283,3 +283,45 @@ func TestDirectoriesARemoveLeaves(t *testing.T) {
 		t.Errorf("got %q, want %q", res.Output, want)
 	}
 }
+
+// TestMoveKeepsWhatIsThere: mv -n leaves an existing file as it is, and a
+// directory does not replace one that holds something, within a mount and
+// from one to another; an empty directory is replaced.
+func TestMoveKeepsWhatIsThere(t *testing.T) {
+	mounts := []Mount{{Dir: "/a"}, {Dir: "/b"}}
+	for _, tc := range []struct{ line, want string }{
+		{"mv -n /a/x /a/y", "mv: not replacing '/a/y'\n"},
+		{"mv -n /a/x /b/y", "mv: not replacing '/b/y'\n"},
+		{"mv /a/d /a/into", "mv: cannot overwrite '/a/into/d': Directory not empty\n"},
+		{"mv /a/d /b/into", "mv: inter-device move failed: '/a/d' to '/b/into/d'; unable to remove target: Directory not empty\n"},
+		{"mv /a/x /b/into/d", ""},
+		{"mv /a/d /b/empty", ""},
+	} {
+		m := newMemFS(true)
+		for _, name := range []string{"/a/x", "/a/d/note"} {
+			m.put(name, "new\n", day)
+		}
+		kept := []string{"/a/y", "/b/y", "/a/into/d/note", "/b/into/d/note"}
+		for _, name := range kept {
+			m.put(name, "kept\n", day)
+		}
+		m.dir("/b/empty/d", day)
+		for name, fsys := range map[string]FS{"files": m, "a file system that renames": memRenameFS{m}} {
+			if tc.want == "" && name != "files" {
+				continue
+			}
+			res, err := Run(context.Background(), fsys, mounts, Request{Command: tc.line})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(res.Output) != tc.want || (res.ExitCode == 0) != (tc.want == "") {
+				t.Errorf("%q over %s: got %q exit %d, want %q", tc.line, name, res.Output, res.ExitCode, tc.want)
+			}
+		}
+		for _, name := range kept {
+			if got := string(m.files[name].data); got != "kept\n" {
+				t.Errorf("%q left %s holding %q", tc.line, name, got)
+			}
+		}
+	}
+}

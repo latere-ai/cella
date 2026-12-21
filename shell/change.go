@@ -363,9 +363,7 @@ func (m *mvInv) move(p *proc, src, dst string) bool {
 	if p.s.files.holdsMount(from) {
 		return failed(syscall.EBUSY)
 	}
-	if fm, tm := p.s.files.mountOf(from), p.s.files.mountOf(to); fm.Dir != tm.Dir {
-		return m.moveAcross(p, src, dst, info, tm)
-	}
+	full := false
 	if existing, err := p.s.files.stat(p.ctx, to); err == nil {
 		switch {
 		case m.noClobber:
@@ -377,7 +375,20 @@ func (m *mvInv) move(p *proc, src, dst string) bool {
 		case !info.IsDir() && existing.IsDir():
 			p.errorf("cannot overwrite directory %s with non-directory %s", quote(dst), quote(src))
 			return false
+		case info.IsDir():
+			entries, err := p.s.files.readDir(p.ctx, to)
+			if err != nil {
+				return failed(err)
+			}
+			full = len(entries) > 0
 		}
+	}
+	if fm, tm := p.s.files.mountOf(from), p.s.files.mountOf(to); fm.Dir != tm.Dir {
+		return m.moveAcross(p, src, dst, info, tm, full)
+	}
+	if full {
+		p.errorf("cannot overwrite %s: %s", quote(dst), errorText(syscall.ENOTEMPTY))
+		return false
 	}
 	if info.IsDir() {
 		if err := p.s.files.renameTree(p.ctx, from, to); err != nil {
@@ -393,8 +404,9 @@ func (m *mvInv) move(p *proc, src, dst string) bool {
 }
 
 // moveAcross moves a file or a directory to another mount, as mv moves one
-// to another device: it copies it, then removes the original.
-func (m *mvInv) moveAcross(p *proc, src, dst string, info fs.FileInfo, target Mount) bool {
+// to another device: it copies it, then removes the original. full says dst
+// is a directory that holds something, which nothing replaces.
+func (m *mvInv) moveAcross(p *proc, src, dst string, info fs.FileInfo, target Mount, full bool) bool {
 	to := p.abs(dst)
 	parent, err := p.s.files.stat(p.ctx, path.Dir(to))
 	switch {
@@ -406,6 +418,9 @@ func (m *mvInv) moveAcross(p *proc, src, dst string, info fs.FileInfo, target Mo
 		return false
 	case target.ReadOnly:
 		p.errorf("inter-device move failed: %s to %s; unable to remove target: %s", quote(src), quote(dst), errorText(syscall.EROFS))
+		return false
+	case full:
+		p.errorf("inter-device move failed: %s to %s; unable to remove target: %s", quote(src), quote(dst), errorText(syscall.ENOTEMPTY))
 		return false
 	}
 	cp := &cpInv{transfer{recursive: true}}
