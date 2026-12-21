@@ -70,11 +70,10 @@ allow list, deny list, or ports), no notion of where an entry is
 injected, no reverse door, no outbound sync client, and no replace-all
 on the registry. Those five are what this spec adds, in `pkg/egress`
 where a second consumer exists and in the `egress` role otherwise; the
-index's Open table carries them. The `egress` role is the only gateway
-on the package today. A sibling application platform plans a
-reverse-door gateway on it and rejected transparent interception for
-its runtimes, a finding this spec keeps by offering both doors. Two
-defects the reference designs had are fixed here: two secrets on one
+index's Open table carries them. The hosted platform runs the `egress`
+role, and a sibling application platform plans a reverse-door gateway on
+the package and rejected transparent interception for its runtimes, a
+finding this spec keeps by offering both doors. Two defects the reference designs had are fixed here: two secrets on one
 host are refused rather than silently collapsed, and placeholders are
 minted per sandbox rather than derived from names a neighbor could
 guess.
