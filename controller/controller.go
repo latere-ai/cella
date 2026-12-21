@@ -1042,6 +1042,23 @@ func carried(loop, origin context.Context) (context.Context, context.CancelFunc)
 	}
 }
 
+// leftWindow is how long a start, a stop or a delete goes on after its caller
+// left. It covers a driver that waits a workload out, and it ends one that
+// never answers, because the act holds the controller's lock.
+const leftWindow = 2 * time.Minute
+
+// outliving is the context of an act once it has begun: the request's own
+// while the caller waits, and leftWindow longer when the caller leaves, so the
+// record says what the driver did.
+func outliving(ctx context.Context) (context.Context, context.CancelFunc) {
+	act, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(leftWindow, cancel) })
+	return act, func() {
+		stop()
+		cancel()
+	}
+}
+
 // driven is what the driver's half of a realize ended with: the create's
 // error, and the first read with its own.
 type driven struct {
@@ -1377,6 +1394,11 @@ func (c *Controller) Start(ctx context.Context, id string, max int) (v1.Sandbox,
 	if !ok {
 		return obj, ErrNotFound
 	}
+	if err := ctx.Err(); err != nil {
+		return obj, err
+	}
+	ctx, done := outliving(ctx)
+	defer done()
 	d, err := c.driverFor(obj.Status.Environment)
 	if err != nil {
 		return obj, err
@@ -1492,6 +1514,11 @@ func (c *Controller) Act(ctx context.Context, id, verb string) (v1.Sandbox, erro
 	if !ok {
 		return obj, ErrNotFound
 	}
+	if err := ctx.Err(); err != nil {
+		return obj, err
+	}
+	ctx, done := outliving(ctx)
+	defer done()
 	d, err := c.driverFor(obj.Status.Environment)
 	if err != nil {
 		return obj, err
