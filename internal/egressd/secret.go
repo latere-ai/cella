@@ -186,10 +186,13 @@ func (g *gate) substitutePlaced(ctx context.Context, principal, host string, por
 // The host rule is the contract's own, which the engine holds the same entry
 // to, so the two can only agree about a pattern.
 func entryAdmits(e egress.Entry, host string, port int) bool {
-	if len(e.Ports) > 0 && !slices.Contains(e.Ports, port) {
-		return false
-	}
-	return v1.HostMatches(e.Hosts, host)
+	return entryAdmitsPort(e, port) && v1.HostMatches(e.Hosts, host)
+}
+
+// entryAdmitsPort reports whether one entry substitutes toward this port. An
+// entry that names none admits every one.
+func entryAdmitsPort(e egress.Entry, port int) bool {
+	return len(e.Ports) == 0 || slices.Contains(e.Ports, port)
 }
 
 // substituteInPlace applies one entry's table to the one header or the one

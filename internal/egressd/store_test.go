@@ -120,7 +120,7 @@ func TestNoEntryCarriesAValueYet(t *testing.T) {
 		Hosts: []string{"api.example.com"}, Header: "Authorization",
 	}}
 	s.Apply(m)
-	if s.HasSecretFor(m.Principal, "api.example.com") {
+	if _, held := s.HasSecretFor(m.Principal, "api.example.com", 443); held {
 		t.Fatal("an entry with no value was registered for substitution")
 	}
 	registry, _ := s.Registry().Get(m.Principal)

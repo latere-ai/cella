@@ -137,7 +137,7 @@ func TestSubstitutionIsScopedAndPlaced(t *testing.T) {
 	// would rewrite. The routing into that branch is
 	// TestAHostWithACredentialIsTerminated, and the whole path over a real
 	// connection is the reverse door below.
-	engine, _ := h.store.Registry().Get("sandbox:sbx_a")
+	engine, _ := h.store.Registry().Get(tableOf("sandbox:sbx_a", 443))
 
 	t.Run("theEngineSubstitutesTowardAnInScopeHost", func(t *testing.T) {
 		req := outbound(t, "https://api.example.com/v1/things", map[string]string{"Authorization": "Bearer " + placeholder})

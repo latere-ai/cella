@@ -107,7 +107,7 @@ func TestTheGatewayReportsASubstitution(t *testing.T) {
 
 	// The proxy door substitutes inside the engine, over the registry's
 	// map, which is what pkg/egress.Gateway.forward calls per request.
-	engine, _ := h.store.Registry().Get(principal)
+	engine, _ := h.store.Registry().Get(tableOf(principal, 443))
 	req := outbound(t, "https://search.example.com/q", map[string]string{"Authorization": "Bearer " + search})
 	if _, err := pkgegress.SubstituteHTTPRequestContext(t.Context(), "search.example.com", req, engine); err != nil {
 		t.Fatal(err)

@@ -70,10 +70,6 @@ func newHarness(t *testing.T, upstream string, trust *x509.CertPool) *harness {
 	}
 	h.gate = &gate{
 		store: h.store, private: []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16")}, dial: dial,
-		gateway: &pkgegress.Gateway{
-			Registry: h.store.Registry(), CA: ca, Auth: credentialAuth{store: h.store},
-			UpstreamTLS: tlsConfig, BlockLoopbackTargets: true, Realm: Realm, Log: slog.Default(),
-		},
 		upstream: &http.Transport{DialContext: dial, TLSClientConfig: tlsConfig},
 		records: func(r egress.Record) {
 			h.mu.Lock()
@@ -83,7 +79,7 @@ func newHarness(t *testing.T, upstream string, trust *x509.CertPool) *harness {
 		log: slog.Default(),
 		now: func() time.Time { return time.Now().UTC() },
 	}
-	h.gate.gateway.Refused = h.gate.refused
+	h.gate.gateway = h.gate.engine(ca, tlsConfig)
 	h.proxy = httptest.NewServer(http.HandlerFunc(h.gate.ServeProxy))
 	t.Cleanup(h.proxy.Close)
 	h.reverse = httptest.NewServer(http.HandlerFunc(h.gate.ServeReverse))

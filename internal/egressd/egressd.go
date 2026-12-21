@@ -15,6 +15,7 @@ package egressd
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -150,21 +151,10 @@ func New(ctx context.Context, o Options) (*Gateway, error) {
 	// stamped with the clock the records are.
 	s.report, s.now = client.Use, o.Now
 	g := &gate{
-		store: s, private: slices.Clone(o.PrivateRanges), dial: dial,
-		gateway: &pkgegress.Gateway{
-			Registry:             s.Registry(),
-			CA:                   ca,
-			Auth:                 credentialAuth{store: s},
-			UpstreamTLS:          upstreamTLSConfig,
-			BlockLoopbackTargets: true,
-			Dial:                 dial,
-			Realm:                Realm,
-			Log:                  o.Log,
-		},
-		upstream: upstream,
-		records:  client.Record, log: o.Log, now: o.Now,
+		store: s, private: slices.Clone(o.PrivateRanges), dial: dial, upstream: upstream,
+		records: client.Record, log: o.Log, now: o.Now,
 	}
-	g.gateway.Refused = g.refused
+	g.gateway = g.engine(ca, upstreamTLSConfig)
 	gw := &Gateway{opts: o, log: o.Log, store: s, gate: g, client: client, caPEM: caPEM, environment: environment}
 	gw.proxy = &http.Server{Handler: http.HandlerFunc(g.ServeProxy), ReadHeaderTimeout: 30 * time.Second}
 	gw.reverse = &http.Server{Handler: http.HandlerFunc(g.ServeReverse), ReadHeaderTimeout: 30 * time.Second}
@@ -248,13 +238,31 @@ const (
 	tokenTimeout = 30 * time.Second
 )
 
-// credentialAuth is what the substitution engine's own proxy authenticates
-// with: the same per-sandbox credential the gate read, looked up in the same
-// store, so the two can never disagree about who is calling.
-type credentialAuth struct{ store *store }
+// engine is the substitution engine's own proxy behind this gate: it reads
+// the gate's store, dials through its seam and reports to it.
+func (g *gate) engine(ca *pkgegress.CA, upstream *tls.Config) *pkgegress.Gateway {
+	return &pkgegress.Gateway{
+		Registry:             g.store.Registry(),
+		CA:                   ca,
+		Auth:                 tableAuth{},
+		UpstreamTLS:          upstream,
+		BlockLoopbackTargets: true,
+		Dial:                 g.dial,
+		Refused:              g.refused,
+		Realm:                Realm,
+		Log:                  g.log,
+	}
+}
 
-func (a credentialAuth) Authenticate(header string) (string, bool) {
-	return a.store.Principal(proxyCredential(header))
+// tableAuth is what the substitution engine's own proxy authenticates with.
+// The gate has read the sandbox's credential and decided on the connection
+// before it hands it over, and names in the credential's place the table of
+// entries the connection is served from, so the engine holds what the gate
+// decided. No caller reaches the engine but through the gate.
+type tableAuth struct{}
+
+func (tableAuth) Authenticate(table string) (string, bool) {
+	return table, table != ""
 }
 
 // authority loads the operator's certificate authority or generates one. The

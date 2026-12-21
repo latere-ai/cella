@@ -15,6 +15,9 @@ refused before it is pushed.
 - **The file routes no longer move or remove a folder that holds a denied
   path.** The local runtime refuses both, so the denied path stays where the
   deny table names it.
+- **A secret scoped to a port is substituted only toward that port on the
+  egress gateway's proxy door**, as it already was on the reverse door.
+  Toward any other port of the host the placeholder leaves unchanged.
 
 ## v0.26.1 - 2026-12-12
 

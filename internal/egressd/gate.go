@@ -74,8 +74,10 @@ type decision struct {
 	verdict   string
 	reason    string
 	// terminate says the destination has something to substitute, so the
-	// connection is decrypted rather than tunneled.
+	// connection is decrypted rather than tunneled, and table names the
+	// entries it is served from.
 	terminate bool
+	table     string
 }
 
 func (d decision) allowed() bool {
@@ -86,7 +88,7 @@ func (d decision) allowed() bool {
 // criteria state it. It reads no body and opens no connection. A name is
 // decided here by the boundary alone; where it leads is decided again when
 // the connection is dialed, by the address it resolved to.
-func (g *gate) decide(credential, host string, _ int) decision {
+func (g *gate) decide(credential, host string, port int) decision {
 	principal, ok := g.store.Principal(credential)
 	if !ok {
 		return decision{verdict: egress.DecisionDenied, reason: reasonNoCredential}
@@ -121,7 +123,7 @@ func (g *gate) decide(credential, host string, _ int) decision {
 		}
 		return d
 	}
-	d.terminate = g.store.HasSecretFor(principal, host)
+	d.table, d.terminate = g.store.HasSecretFor(principal, host, port)
 	if d.terminate {
 		d.verdict = egress.DecisionAllowed
 		return d
@@ -168,10 +170,10 @@ func refusedAtDial(err error) bool {
 // host resolved to an address that is not public. The engine answered the
 // workload 403; one tunnel carries many requests, so each is filed on its
 // own, beside the tunnel's record.
-func (g *gate) refused(principal string, req *http.Request) {
+func (g *gate) refused(table string, req *http.Request) {
 	host, port := splitHostPort(req.URL.Host, 443)
 	g.record(egress.Record{
-		Principal: principal, Door: egress.DoorProxy, Host: host, Port: port,
+		Principal: principalOf(table), Door: egress.DoorProxy, Host: host, Port: port,
 		Decision: egress.DecisionDenied, Reason: reasonNonPublic, Method: req.Method, Path: req.URL.Path,
 	})
 }
@@ -210,7 +212,11 @@ func (g *gate) ServeProxy(w http.ResponseWriter, r *http.Request) {
 	if d.terminate {
 		// The destination has a credential bound to it, so the connection
 		// is terminated and substituted by the engine that owns that.
-		g.gateway.ServeHTTP(w, r)
+		// It is handed the table this connection was decided by, in the
+		// credential's place.
+		inner := r.WithContext(r.Context())
+		inner.Header = http.Header{"Proxy-Authorization": {d.table}}
+		g.gateway.ServeHTTP(w, inner)
 		g.record(egress.Record{Principal: d.principal, Door: egress.DoorProxy, Host: host, Port: port, Decision: d.verdict})
 		return
 	}

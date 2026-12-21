@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,8 +88,8 @@ func (s *store) Apply(m egress.Map) bool {
 func (s *store) Replace(maps []egress.Map) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for principal := range s.maps {
-		s.registry.Delete(principal)
+	for _, m := range s.maps {
+		s.dropTablesLocked(m)
 	}
 	s.maps = make(map[string]egress.Map, len(maps))
 	s.byCredential = make(map[string]string, len(maps))
@@ -111,11 +112,11 @@ func (s *store) Remove(principal string) {
 	defer s.mu.Unlock()
 	if held, ok := s.maps[principal]; ok {
 		delete(s.byCredential, held.Credential)
+		s.dropTablesLocked(held)
 	}
 	delete(s.maps, principal)
 	delete(s.entries, principal)
 	delete(s.resolvers, principal)
-	s.registry.Delete(principal)
 	s.reportedMu.Lock()
 	for key := range s.reported {
 		if strings.HasPrefix(key, principal+reportedSeparator) {
@@ -151,15 +152,16 @@ func (s *store) used(principal, secretID string) {
 }
 
 func (s *store) setLocked(m egress.Map) {
-	if held, ok := s.maps[m.Principal]; ok && held.Credential != m.Credential {
+	held := s.maps[m.Principal]
+	if held.Credential != m.Credential {
 		delete(s.byCredential, held.Credential)
 	}
 	s.maps[m.Principal] = m
 	if m.Credential != "" {
 		s.byCredential[m.Credential] = m.Principal
 	}
+	s.setTablesLocked(held, m)
 	compiled := s.substitutions(m)
-	s.registry.Set(m.Principal, compiled)
 	byEntry := make(map[string]*pkgegress.Map, len(compiled))
 	for _, entry := range compiled {
 		byEntry[string(entry.Placeholder)] = pkgegress.NewMap([]pkgegress.Entry{entry})
@@ -170,6 +172,74 @@ func (s *store) setLocked(m egress.Map) {
 		if !slices.ContainsFunc(m.Entries, func(e egress.Entry) bool { return e.Secret == name }) {
 			delete(s.resolvers[m.Principal], name)
 		}
+	}
+}
+
+// tableOf names the registry's table of one principal's entries for a port
+// some entry of its map is scoped to. The entries that name no port have the
+// table of the principal alone, which serves every port no entry names.
+func tableOf(principal string, port int) string {
+	return principal + tableSeparator + strconv.Itoa(port)
+}
+
+// principalOf is the principal a table belongs to.
+func principalOf(table string) string {
+	principal, _, _ := strings.Cut(table, tableSeparator)
+	return principal
+}
+
+// tableSeparator joins a principal and a port into one name. No principal
+// holds a NUL byte.
+const tableSeparator = "\x00"
+
+// tablesOf is every table one map takes in the registry. The substitution
+// engine holds an entry to its hosts and knows no ports, so each port the
+// map's entries name has a table of its own, which holds only the entries
+// that admit it.
+func tablesOf(m egress.Map) map[string]egress.Map {
+	unscoped := m
+	unscoped.Entries = entriesOn(m, 0)
+	out := map[string]egress.Map{m.Principal: unscoped}
+	for _, e := range m.Entries {
+		for _, port := range e.Ports {
+			scoped := m
+			scoped.Entries = entriesOn(m, port)
+			out[tableOf(m.Principal, port)] = scoped
+		}
+	}
+	return out
+}
+
+// entriesOn is the map's entries that substitute toward a port. No entry
+// names port 0, so those of port 0 are the ones that name none.
+func entriesOn(m egress.Map, port int) []egress.Entry {
+	var out []egress.Entry
+	for _, e := range m.Entries {
+		if entryAdmitsPort(e, port) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// setTablesLocked writes one map's tables, then drops those its principal
+// had for a port the map no longer names.
+func (s *store) setTablesLocked(held, m egress.Map) {
+	tables := tablesOf(m)
+	for table, scoped := range tables {
+		s.registry.Set(table, s.substitutions(scoped))
+	}
+	for table := range tablesOf(held) {
+		if _, kept := tables[table]; !kept {
+			s.registry.Delete(table)
+		}
+	}
+}
+
+// dropTablesLocked removes every table of one map.
+func (s *store) dropTablesLocked(m egress.Map) {
+	for table := range tablesOf(m) {
+		s.registry.Delete(table)
 	}
 }
 
@@ -214,14 +284,19 @@ func (s *store) Principals() []string {
 }
 
 // HasSecretFor reports whether this principal has something to substitute
-// toward this host, which is what decides between terminating the connection
-// and tunneling it untouched.
-func (s *store) HasSecretFor(principal, host string) bool {
+// toward this destination, which is what decides between terminating the
+// connection and tunneling it untouched. The table is the one the connection
+// is served from, by its name in the registry.
+func (s *store) HasSecretFor(principal, host string, port int) (table string, found bool) {
 	s.mu.RLock()
-	registry := s.registry
-	s.mu.RUnlock()
-	m, found := registry.Get(principal)
-	return found && m.HostHasSecret(host)
+	defer s.mu.RUnlock()
+	table = tableOf(principal, port)
+	m, held := s.registry.Get(table)
+	if !held {
+		table = principal
+		m, held = s.registry.Get(table)
+	}
+	return table, held && m.HostHasSecret(host)
 }
 
 // Registry is the substitution engine's own store, which the gateway reads on

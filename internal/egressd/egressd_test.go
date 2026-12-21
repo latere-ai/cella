@@ -16,7 +16,6 @@ import (
 	pkgegress "latere.ai/x/pkg/egress"
 
 	"latere.ai/x/cella/egress"
-	v1 "latere.ai/x/cella/manifest/v1"
 )
 
 // combinedCA is an authority as CELLA_EGRESS_CA_KEY carries it: the
@@ -165,16 +164,15 @@ func TestRunServesBothDoorsUntilTheContextEnds(t *testing.T) {
 	}
 }
 
-func TestCredentialAuthenticate(t *testing.T) {
-	s := newStore(nil)
-	s.Apply(boundary("sbx_a", 1, v1.EgressOpen))
-	a := credentialAuth{store: s}
-	principal, ok := a.Authenticate("Basic " + basic(egress.ProxyUser, "credential-sbx_a"))
-	if !ok || principal != egress.Principal("sbx_a") {
-		t.Fatalf("Authenticate = %q, %v", principal, ok)
+// TestTheEngineAnswersOnlyTheGate: the engine takes the table the gate names,
+// and a connection that names none is refused.
+func TestTheEngineAnswersOnlyTheGate(t *testing.T) {
+	table := tableOf(egress.Principal("sbx_a"), 443)
+	if named, ok := (tableAuth{}).Authenticate(table); !ok || named != table {
+		t.Fatalf("Authenticate = %q, %v", named, ok)
 	}
-	if _, ok = a.Authenticate("Basic " + basic(egress.ProxyUser, "wrong")); ok {
-		t.Fatal("a credential no map carries authenticated")
+	if _, ok := (tableAuth{}).Authenticate(""); ok {
+		t.Fatal("a connection with no table was served")
 	}
 }
 
