@@ -144,6 +144,13 @@ func (h *handler) feedObject(r *http.Request, key string) (string, authz.Resourc
 		}
 		return obj.Status.ID, secretResource(obj), authorizer.ActionSecretRead, nil
 	}
+	if strings.HasPrefix(key, v1.VolumeIDPrefix) {
+		obj, err := h.Controller.GetVolume(r.Context(), key, caller(r).Subject)
+		if err != nil {
+			return "", authz.Resource{}, "", err
+		}
+		return obj.Status.ID, volumeResource(obj), authorizer.ActionVolumeRead, nil
+	}
 	switch env, err := h.Controller.GetEnvironment(key); {
 	case err == nil:
 		return environmentSubject(env), environmentResource(env), authorizer.ActionEnvironmentRead, nil

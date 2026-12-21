@@ -224,7 +224,7 @@ func (f *Follower) Close() { f.sub.Close() }
 // design 008's "the connection closes with the sandbox".
 func Ends(t Type) bool {
 	switch t {
-	case TypeDeleted, TypeSecretDeleted, TypeEnvironmentDeleted:
+	case TypeDeleted, TypeSecretDeleted, TypeVolumeDeleted, TypeEnvironmentDeleted:
 		return true
 	}
 	return false

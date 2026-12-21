@@ -19,6 +19,7 @@ import (
 	"latere.ai/x/cella/authorizer"
 	"latere.ai/x/cella/controller"
 	"latere.ai/x/cella/internal/auth"
+	"latere.ai/x/cella/internal/events"
 	"latere.ai/x/cella/manifest"
 	v1 "latere.ai/x/cella/manifest/v1"
 	"latere.ai/x/cella/runtime"
@@ -524,5 +525,32 @@ func TestAVolumeAsksForTheEnvironmentItIsMadeIn(t *testing.T) {
 	f.request("PUT", "/v1/volumes/data", f.alice, volumeBody("data", "single", ""), 201)
 	if !slices.Equal(modes, []string{v1.EnvironmentInprocess}) {
 		t.Errorf("the environment's use was asked with the modes %q, want one question about an in-process one", modes)
+	}
+}
+
+// TestAVolumesRecordsAreReadByItsReader: a volume's history is a page and a
+// feed for whoever may read the volume, and the feed ends with its delete.
+func TestAVolumesRecordsAreReadByItsReader(t *testing.T) {
+	f, _ := setupVolumes(t, nil)
+	v := decodeVolume(t, f.request("PUT", "/v1/volumes/data", f.alice, volumeBody("data", "single", ""), 201))
+	f.available("data")
+	feed := "/v1/events?object=" + v.Status.ID
+	var page struct {
+		Items []events.Record `json:"items"`
+	}
+	if err := json.Unmarshal(f.request("GET", feed, f.alice, "", 200), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) == 0 || page.Items[len(page.Items)-1].Type != events.TypeVolumeCreated {
+		t.Errorf("the volume's page is %+v, want its creation at the end", page.Items)
+	}
+	f.request("GET", feed, f.bob, "", 403)
+
+	s := f.follow("follow=1&object="+v.Status.ID+"&cursor=0", f.alice)
+	defer s.close()
+	f.request("DELETE", "/v1/volumes/data", f.alice, "", 200)
+	contiguous(t, s.until(events.TypeVolumeDeleted))
+	if last := s.ended(); last != "" {
+		t.Errorf("the feed of a deleted volume ended with %s", last)
 	}
 }

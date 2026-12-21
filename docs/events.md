@@ -14,8 +14,8 @@ curl -s -H "Authorization: Bearer $TOKEN" \
   "$CELLA/v1/events?object=$SANDBOX&limit=50"
 ```
 
-`object` is a sandbox's id or name, a secret's id, or an environment's
-name, and its records are yours to read when the object is. `limit` is 1
+`object` is a sandbox's id or name, a secret's or a volume's id, or an
+environment's name, and its records are yours to read when the object is. `limit` is 1
 to 200, and 50 when absent.
 
 The answer is `{"items": [...], "next": "..."}`, newest first. Each record
@@ -40,7 +40,7 @@ A page's `next` points backwards, so resume from `items[0].seq`, the
 newest record of the page you read, and not from `next`.
 
 The feed ends after the object's delete record (`sandbox.deleted`,
-`secret.deleted` or `environment.deleted`).
+`secret.deleted`, `volume.deleted` or `environment.deleted`).
 
 ### Waiting for a sandbox to start
 
@@ -109,6 +109,7 @@ rather than on a sandbox's command line. These are the types:
 | Sandbox | `sandbox.created`, `sandbox.updated`, `sandbox.started`, `sandbox.stopped`, `sandbox.failed`, `sandbox.lost`, `sandbox.recovering`, `sandbox.recovered`, `sandbox.deleted`, `sandbox.resized` and `sandbox.at_ceiling` for a sandbox [sized inside a ceiling](manifest.md#sizing-inside-a-ceiling), `sandbox.host_pending` when the worker serving it holds its create while the host decides ([workers](workers.md#what-the-host-decides)), and `sandbox.spawned`, on the parent, when it creates a child |
 | An operation on a sandbox | `sandbox.exec`, `sandbox.files`, `sandbox.dial`, `sandbox.screenshot`, `sandbox.input`, `sandbox.screen` |
 | Secret | `secret.created`, `secret.updated`, `secret.deleted` |
+| Volume | `volume.created`, `volume.updated`, `volume.attached` and `volume.detached`, with the sandbox in context and `mode`, `volume.failed`, with a `reason`, and `volume.deleted` |
 | Environment | `environment.created`, `environment.updated`, `environment.registered`, `environment.offline`, `environment.keyed`, `environment.key_revoked`, `environment.deleted`, and `environment.worker_replaced` when a registration meets a live worker holding the same key on an environment at its worker limit, with `previous` and `next`, each `{driver, isolation, host}`, and `outcome`, `replaced` or `refused` ([workers](workers.md#apply-the-environment)) |
 
 `sandbox.started`, `sandbox.stopped`, `sandbox.failed`, `sandbox.lost` and

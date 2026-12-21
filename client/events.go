@@ -97,8 +97,8 @@ type EventOptions struct {
 	Limit int
 }
 
-// Events reads one page of an object's history: a sandbox, a secret or an
-// environment, by id or by name. The object's read decides whether the
+// Events reads one page of an object's history: a sandbox by id or by name, a
+// secret or a volume by id, or an environment by name. The object's read decides whether the
 // caller may, so a page tells a caller nothing a read of the object would
 // not.
 func (c *Client) Events(ctx context.Context, object string, o EventOptions) (EventPage, []byte, error) {

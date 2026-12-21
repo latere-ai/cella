@@ -162,7 +162,7 @@ func TestFollowFromNow(t *testing.T) {
 		quiet(t, f)
 		f.Close()
 	}
-	for _, kind := range []events.Type{events.TypeDeleted, events.TypeSecretDeleted, events.TypeEnvironmentDeleted} {
+	for _, kind := range []events.Type{events.TypeDeleted, events.TypeSecretDeleted, events.TypeVolumeDeleted, events.TypeEnvironmentDeleted} {
 		if !events.Ends(kind) {
 			t.Errorf("%s does not end its object's feed", kind)
 		}
