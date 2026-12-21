@@ -710,8 +710,8 @@ func holdsSlot(phase v1.SandboxPhase) bool {
 // countLocked is how many of the owner's sandboxes take a slot of the count
 // ceiling, leaving out the one id names. It reads the phase this control
 // plane last wrote: a transition the runtime made on its own, a main process
-// that exited, is not written until the next act on the sandbox, so the count
-// can hold a slot that no longer runs and never misses one that does. It runs
+// that exited, is written by the reaper's next pass, so for that long the count
+// can hold a slot that no longer runs, and it never misses one that does. It runs
 // under the controller's lock, which is what makes the count and the write
 // that follows it one act.
 func (c *Controller) countLocked(owner, except string) int {

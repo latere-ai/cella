@@ -23,6 +23,9 @@ const (
 	ReasonAutoStop     = "AutoStop"
 	ReasonLost         = "Lost"
 	ReasonCreateFailed = "CreateFailed"
+	// ReasonExited is a workload that ended by itself, where its runtime
+	// names no reason of its own.
+	ReasonExited = "Exited"
 	// ReasonParent is a sandbox the delete of an ancestor ended, which is
 	// the cascade of design 022.
 	ReasonParent            = "Parent"
@@ -240,11 +243,18 @@ func (c *Controller) reapEnvironment(ctx context.Context, environment string) (i
 		rule := c.ruleForLocked(s, now)
 		c.mu.Unlock()
 		if rule == "" {
+			done, err := c.recordEnd(ctx, s)
+			if err != nil {
+				failed = errors.Join(failed, fmt.Errorf("reaper: recording the end of %s: %w", s.ID, err))
+			}
+			if done {
+				acted++
+			}
 			// The token rule is last in design 005's table and first match
 			// wins, so it is asked only of a sandbox no deadline rule
 			// claimed: a sandbox about to be deleted is not one whose
 			// identity is worth renewing.
-			done, err := c.enforceToken(ctx, s, now)
+			done, err = c.enforceToken(ctx, s, now)
 			if err != nil {
 				failed = errors.Join(failed, fmt.Errorf("reaper: %s on %s: %w", ruleToken, s.ID, err))
 			}
@@ -344,8 +354,8 @@ func (c *Controller) finishDelete(ctx context.Context, id string) (bool, error) 
 // it held revoked, in one act.
 //
 // A sandbox on its way out is left alone. Deleting is this control plane's
-// own act in flight, Failed never runs again, and a Lost sandbox has no
-// driver object to project into; recovery mints for that one.
+// own act in flight, and a Lost sandbox has no driver object to project into;
+// recovery mints for that one.
 func (c *Controller) enforceToken(ctx context.Context, state driver.State, now time.Time) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -366,14 +376,14 @@ func (c *Controller) enforceToken(ctx context.Context, state driver.State, now t
 }
 
 // rotatable reports whether a sandbox in this phase is one whose identity is
-// renewed. A stopped sandbox is: its files and its record are intact, it
-// starts again with what it holds, and a token that expired while it was
-// stopped would leave it unable to call back.
+// renewed. A stopped sandbox is, and so is a failed one its driver holds: its
+// files and its record are intact, it starts again with what it holds, and a
+// token that expired meanwhile would leave it unable to call back.
 func rotatable(phase v1.SandboxPhase) bool {
 	switch phase {
-	case PhaseDeleting, PhaseFailed, PhaseLost, PhaseRecovering:
+	case PhaseDeleting, PhaseLost, PhaseRecovering:
 		return false
-	case driver.Pending, PhaseQueued, PhaseStarting, driver.Running, PhaseStopping, driver.Stopped:
+	case driver.Pending, PhaseQueued, PhaseStarting, driver.Running, PhaseStopping, driver.Stopped, PhaseFailed:
 		return true
 	}
 	return true
@@ -411,6 +421,71 @@ func (c *Controller) enforce(ctx context.Context, environment, id, rule string, 
 	}
 	c.metrics.ReaperAction(rule, ActionDeleted)
 	return true, c.deleteLocked(ctx, environment, id, rule)
+}
+
+// recordEnd writes that a sandbox's workload ended, where the listed state says
+// so and the record still has the sandbox running: Stopped or Failed as its
+// runtime reports it, with the exit code and the runtime's reason, or Exited
+// where the runtime names none. That write is what gives back the owner's slot
+// and the environment's capacity, and it wakes the scheduler for what waits
+// behind them.
+//
+// The sandbox is read again under the controller's lock, and the end is
+// written only where a reader of the sandbox is told of one: one the control
+// plane is starting again has not ended, and one it is still creating is
+// Pending in the record. A sandbox its runtime no longer has is the lost
+// rule's.
+func (c *Controller) recordEnd(ctx context.Context, listed driver.State) (bool, error) {
+	if !ended(listed.Phase) {
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	obj, tracked := c.objects[listed.ID]
+	if !tracked || (obj.Status.Phase != driver.Running && obj.Status.Phase != PhaseStarting) {
+		return false, nil
+	}
+	d, err := c.driverFor(obj.Status.Environment)
+	if err != nil {
+		return false, err
+	}
+	state, err := d.Inspect(ctx, listed.ID)
+	if errors.Is(err, driver.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	read := c.present(clone(obj), state, d)
+	if !ended(read.Status.Phase) {
+		return false, nil
+	}
+	if state.Phase == driver.Stopped && state.ExitCode == nil {
+		// The runtime was told to make this stop. Where the scheduler would
+		// stop the sandbox now, it is a preemption whose write was lost,
+		// and the scheduler's next pass finishes it.
+		preempted, err := c.wouldPreempt(obj)
+		if err != nil || preempted {
+			return false, err
+		}
+	}
+	if read.Status.Reason == "" {
+		read.Status.Reason = ReasonExited
+	}
+	mutation := MutationStopped
+	if read.Status.Phase == PhaseFailed {
+		mutation = MutationFailed
+	}
+	if err := c.persist(ctx, read, mutation); err != nil {
+		return false, err
+	}
+	c.log.InfoContext(ctx, "a sandbox's workload ended", "sandbox", listed.ID, "phase", read.Status.Phase, "reason", read.Status.Reason)
+	return true, nil
+}
+
+// ended reports whether a phase is one a workload that ran and ended is in.
+func ended(phase v1.SandboxPhase) bool {
+	return phase == driver.Stopped || phase == PhaseFailed
 }
 
 // stopLocked stops the sandbox and records the phase the driver reports with

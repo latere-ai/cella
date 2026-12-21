@@ -119,6 +119,14 @@ secret's value moves its `status.lastUsedAt` and writes no record. A start
 of a [failed sandbox](manifest.md#recovering-a-failed-sandbox) records
 `sandbox.started`, as a start of a stopped one does.
 
+A main process that ends by itself leaves one record too: `sandbox.stopped`
+when it exited with 0, and `sandbox.failed` when it exited with another code
+or was killed. The `reason` is `Exited`, or `DriverFailed` when the runtime
+has a word of its own for the end, which `status.reason` keeps, and
+`status.exitCode` is the code where there is one. The record is written when
+the lifecycle rules next run, within 30 seconds unless `CELLA_REAP_INTERVAL`
+says otherwise.
+
 The two records of a sandbox sized inside a ceiling carry their own `data`:
 
 | Type | When | `data` |
@@ -130,8 +138,10 @@ A sandbox restarted at a larger size, after a kill that took all of it or
 for a node with room, has `sandbox.resized` with `moved` `true` and no
 `sandbox.failed`, `sandbox.stopped` or `sandbox.started` around it: the
 restart is the control plane's and the sandbox never left the caller's
-hands. A meter that counts running time from `sandbox.started` and
-`sandbox.stopped` counts such a sandbox as running across it.
+hands. A meter that counts running time from `sandbox.started` to
+`sandbox.stopped` or `sandbox.failed` counts such a sandbox as running
+across it. Killed where nothing starts it again, as at its ceiling, it has
+one `sandbox.failed`.
 
 A meter that charges for the size a sandbox holds reads `sandbox.resized`,
 which says what the size was and what it became, and `status.resources`. A

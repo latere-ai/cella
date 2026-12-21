@@ -749,6 +749,19 @@ func (c *Controller) accounted(obj v1.Sandbox, state driver.State, d driver.Driv
 	return state
 }
 
+// left is a sandbox as a start the control plane made of it leaves the
+// record: what its driver reports. Where the workload has ended again and
+// nothing starts it any more, the record says Starting with no reason, as a
+// client's start leaves one, and the reaper's next pass writes the end with
+// its record (recordEnd).
+func left(obj v1.Sandbox, state driver.State) v1.Sandbox {
+	if ended(state.Phase) {
+		state = risen(state, "")
+		obj.Status.Reason = ""
+	}
+	return observe(obj, state)
+}
+
 // unplaced is the MemoryUnplaced condition of a sandbox holding held bytes
 // under a ceiling of max: true, with the size that found no room, for the
 // reason given.
@@ -1264,7 +1277,7 @@ func (c *Controller) afterRestart(ctx context.Context, id string, d driver.Drive
 	if !held || cur.Status.Phase == PhaseDeleting {
 		return nil
 	}
-	return c.persist(ctx, observe(clone(cur), state), MutationStatus)
+	return c.persist(ctx, left(clone(cur), state), MutationStatus)
 }
 
 // giveUp leaves a sandbox Failed that was started at the size it holds as
@@ -1291,8 +1304,8 @@ func (c *Controller) giveUp(ctx context.Context, s sizing, held int64) error {
 // its stop and its start: the sandbox is started at the size its driver
 // recorded, and what that left is written as the start it finishes would
 // have written it, a move's with its count and record, or a start at the
-// size the sandbox held. A start that fails leaves it stopped, with the
-// record saying so, and its memory alone for MoveBackoff.
+// size the sandbox held. A start that fails leaves it stopped, which the
+// reaper records, and its memory alone for MoveBackoff.
 func (c *Controller) finishMove(ctx context.Context, s sizing) error {
 	id := s.obj.Status.ID
 	c.mu.Lock()
@@ -1380,16 +1393,16 @@ func (c *Controller) afterMove(ctx context.Context, id string, d driver.Driver, 
 		return c.recordSize(ctx, id, state, true)
 	}
 	// The move was undone. The record said the sandbox was starting at a
-	// larger size, and now says what its driver reports of it: running or
-	// stopped at the size it had, which is the driver's own account and
-	// the end of the control plane's part in it.
+	// larger size, and now says what its driver reports of it: running at
+	// the size it had, or ended, which the reaper records. That is the end
+	// of the control plane's part in it.
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	cur, tracked = c.objects[id]
 	if !tracked || cur.Status.Phase == PhaseDeleting {
 		return nil
 	}
-	cur = observe(clone(cur), state)
+	cur = left(clone(cur), state)
 	if max := bytesOf(string(cur.Spec.Resources.Max.Memory)); held > 0 && held < max {
 		cur.Status.Conditions = setCondition(cur.Status.Conditions, unplaced(held, max, v1.ReasonNoRoom, c.clock.Now()))
 	}
@@ -1426,7 +1439,7 @@ func (c *Controller) recordSize(ctx context.Context, id string, state driver.Sta
 	c.sizeMu.Unlock()
 	if moved {
 		obj.Status.Moves++
-		obj = observe(obj, state)
+		obj = left(obj, state)
 	}
 	if from == "" || bytesOf(string(from)) == bytesOf(string(want.Memory)) {
 		return c.persist(ctx, obj, MutationStatus)

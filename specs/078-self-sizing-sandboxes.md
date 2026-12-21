@@ -407,17 +407,21 @@ in place of what the driver reports in three cases and no other:
    `Running` counts the move and writes what the driver reports, so the
    stored status does not go on saying a move is in flight.
 
-Nothing else turns a driver's state into a status. The create's own
+Nothing else turns a driver's state into a status. The reaper records
+that a workload ended through `present` too, so it writes no end of a
+sandbox on its way back ([[005-lifecycle-controller]]). The create's own
 first read is written through `present`, so a workload killed before it
 was first read writes no `sandbox.failed`; and the sizing code that
 writes a move's outcome writes `Running`, or after a move that was undone what the driver then
-reports, which is the sandbox running or stopped at its previous size.
+reports, which is the sandbox running at its previous size.
 Where the workload was killed again before the move's last read, it
 writes what `fate` then says: `Starting` `MemoryRaised` after a move
 that held, with room under the ceiling still, since the loop moves
 that sandbox again; `Starting` `MemoryNotRaised` after a move that was
-undone, since the loop starts it at the size it holds; and the failure
-if the move reached the ceiling. The stored status matters because a read
+undone, since the loop starts it at the size it holds; and `Starting`
+with no reason where nothing starts it again, at the ceiling or after an
+undone move that could not start it, which the reaper's next pass writes
+as the end it is, with its `sandbox.failed` or `sandbox.stopped`. The stored status matters because a read
 that cannot reach the driver answers with it. No `sandbox.failed`,
 `sandbox.stopped` or `sandbox.started` is recorded for a restart for
 size. A start, a stop

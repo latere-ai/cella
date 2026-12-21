@@ -321,10 +321,10 @@ takes no pool entry.
 
 A sandbox is `Failed` when its main process ended in failure: it exited
 with a non-zero code, the kernel killed it for memory, or the runtime ended
-it. `status.reason` is the runtime's word for it, `Exited` on the native
-runtime, `Error` or `OOMKilled` on Kubernetes, and `status.exitCode` is the
-code where there is one. **The workspace of such a sandbox is intact.**
-Nothing was lost when the process ended, and nothing is lost while the
+it. `status.reason` is the runtime's word for it, `Error` or `OOMKilled` on
+Kubernetes, or `Exited` where the runtime has none of its own, and
+`status.exitCode` is the code where there is one. **The workspace of such a
+sandbox is intact.** Nothing was lost when the process ended, and nothing is lost while the
 sandbox stays `Failed`.
 
 Start it:

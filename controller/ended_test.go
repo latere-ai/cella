@@ -1,0 +1,283 @@
+// SPDX-FileCopyrightText: 2026 Latere AI
+// SPDX-License-Identifier: Apache-2.0
+
+package controller
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	v1 "latere.ai/x/cella/manifest/v1"
+	driver "latere.ai/x/cella/runtime"
+)
+
+// endWorkload ends a sandbox's main process on its runtime, with no act of
+// the control plane: the phase, the reason and the exit code are what the
+// runtime reports from then on.
+func endWorkload(d *fakeDriver, id string, phase v1.SandboxPhase, reason string, code *int) {
+	d.set(func(d *fakeDriver) {
+		state := d.states[id]
+		state.Phase, state.Reason, state.ExitCode, state.StoppedAt = phase, reason, code, d.clock.Now()
+		d.states[id] = state
+	})
+}
+
+// reap runs passes of the reaper and fails the test on an error.
+func reap(t *testing.T, c *Controller, passes int) {
+	t.Helper()
+	for range passes {
+		if _, err := c.Reap(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// count is how many of one object's journal rows a mutation wrote.
+func (s *durableStore) count(id, mutation string) int {
+	n := 0
+	for _, written := range s.mutations(id) {
+		if written == mutation {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAWorkloadThatEndedIsRecorded: a main process that ends by itself is
+// written by the next pass as its runtime reports it, with one record however
+// many passes follow. The runtime's own reason stands, and one it does not
+// name is Exited. The sandbox gives back its owner's slot, a start runs it
+// again, and the next end is an end of its own.
+func TestAWorkloadThatEndedIsRecorded(t *testing.T) {
+	zero, three, killed := 0, 3, 137
+	for _, tc := range []struct {
+		name     string
+		phase    v1.SandboxPhase
+		reason   string
+		code     *int
+		want     string
+		mutation string
+	}{
+		{"exited 0", driver.Stopped, "", &zero, ReasonExited, MutationStopped},
+		{"exited 0 with a reason", driver.Stopped, "Exited", &zero, ReasonExited, MutationStopped},
+		{"its workload removed under it", driver.Stopped, "", nil, ReasonExited, MutationStopped},
+		{"exited 3", PhaseFailed, "", &three, ReasonExited, MutationFailed},
+		{"exited 3 with a reason", PhaseFailed, "Error", &three, "Error", MutationFailed},
+		{"killed for memory", PhaseFailed, reasonOOMKilled, &killed, reasonOOMKilled, MutationFailed},
+		{"evicted", PhaseFailed, "Evicted", nil, "Evicted", MutationFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, d, _, st := recovering(t, true, Options{})
+			id := created(t, c, "job").Status.ID
+			for ends := 1; ends <= 2; ends++ {
+				endWorkload(d, id, tc.phase, tc.reason, tc.code)
+				reap(t, c, 3)
+				got := read(t, c, id).Status
+				if got.Phase != tc.phase || got.Reason != tc.want {
+					t.Fatalf("the record says %s %q, want %s %q; journal %v", got.Phase, got.Reason, tc.phase, tc.want, st.mutations(id))
+				}
+				if (got.ExitCode == nil) != (tc.code == nil) || got.ExitCode != nil && *got.ExitCode != *tc.code {
+					t.Errorf("the record's exit code is %v, want %v", got.ExitCode, tc.code)
+				}
+				if n := st.count(id, MutationStopped) + st.count(id, MutationFailed); st.count(id, tc.mutation) != ends || n != ends {
+					t.Fatalf("after end %d the journal is %v, want %d %s and no other end", ends, st.mutations(id), ends, tc.mutation)
+				}
+				other := workspace()
+				other.Metadata.Name = "other"
+				second, err := realized(t.Context(), c, other, "alice", 1)
+				if err != nil {
+					t.Fatalf("a sandbox beside one that ended, under a ceiling of one: %v", err)
+				}
+				deleteSandbox(t, c, second.Status.ID)
+				if started, err := c.Start(t.Context(), id, 1); err != nil || started.Status.Phase != driver.Running {
+					t.Fatalf("a start of the sandbox that ended: %s, %v", started.Status.Phase, err)
+				}
+			}
+		})
+	}
+}
+
+// TestAStartThatEndedAtOnceIsRecorded: a start whose workload ended before it
+// was read is written Starting, which holds the slot, and the next pass
+// writes the end.
+func TestAStartThatEndedAtOnceIsRecorded(t *testing.T) {
+	c, d, _, st := recovering(t, true, Options{})
+	id := created(t, c, "job").Status.ID
+	c.mu.Lock()
+	obj := c.objects[id]
+	obj.Status.Phase, obj.Status.Reason = PhaseStarting, ""
+	c.objects[id] = obj
+	c.mu.Unlock()
+	code := 1
+	endWorkload(d, id, PhaseFailed, "Error", &code)
+	reap(t, c, 2)
+	if got := read(t, c, id).Status; got.Phase != PhaseFailed || got.Reason != "Error" || st.count(id, MutationFailed) != 1 {
+		t.Fatalf("the record says %s %q; journal %v", got.Phase, got.Reason, st.mutations(id))
+	}
+}
+
+// TestTheQueueBehindAWorkloadThatEndedMoves: a sandbox whose main process
+// ended holds none of its environment's capacity, so the one that waits
+// behind it is placed.
+func TestTheQueueBehindAWorkloadThatEndedMoves(t *testing.T) {
+	c, d, _ := scheduled(t, v1.SchedulingQueued, v1.Capacity{CPU: "2"}, Options{})
+	obj, owner := asking("first", "alice", "2", 1)
+	first := mustCreate(t, c, obj, owner)
+	obj, owner = asking("next", "bob", "2", 1)
+	next := mustCreate(t, c, obj, owner)
+	schedule(t, c)
+	if got := read(t, c, next.Status.ID).Status.Phase; got != PhaseQueued {
+		t.Fatalf("the second sandbox is %s beside one that fills the environment, want it queued", got)
+	}
+	for len(c.wake) > 0 {
+		<-c.wake
+	}
+	zero := 0
+	endWorkload(d, first.Status.ID, driver.Stopped, "", &zero)
+	reap(t, c, 1)
+	if len(c.wake) != 1 {
+		t.Error("the end did not wake the scheduler")
+	}
+	schedule(t, c)
+	if got := read(t, c, next.Status.ID).Status.Phase; got != driver.Running {
+		t.Fatalf("the sandbox behind one that ended is %s, want it running", got)
+	}
+}
+
+// TestAnEndIsReadAgainBeforeItIsWritten: the runtime's list is read without
+// the controller's lock, so a sandbox that runs again, or that a request
+// stopped, between the list and the write is not written ended by the list.
+func TestAnEndIsReadAgainBeforeItIsWritten(t *testing.T) {
+	c, d, _, st := recovering(t, true, Options{})
+	id := created(t, c, "work").Status.ID
+	code := 1
+	endWorkload(d, id, PhaseFailed, "Error", &code)
+	d.set(func(f *fakeDriver) {
+		f.onList = func() { endWorkload(d, id, driver.Running, "", nil) }
+	})
+	reap(t, c, 1)
+	if got := read(t, c, id).Status.Phase; got != driver.Running || st.count(id, MutationFailed) != 0 {
+		t.Fatalf("a sandbox that runs again is recorded %s; journal %v", got, st.mutations(id))
+	}
+
+	stopped := false
+	d.set(func(f *fakeDriver) {
+		f.onList = func() {
+			if stopped {
+				return
+			}
+			stopped = true
+			endWorkload(d, id, driver.Running, "", nil)
+			if _, err := c.Act(t.Context(), id, "stop"); err != nil {
+				t.Errorf("the stop between the list and the write: %v", err)
+			}
+		}
+	})
+	endWorkload(d, id, PhaseFailed, "Error", &code)
+	reap(t, c, 2)
+	if got := read(t, c, id).Status; got.Phase != driver.Stopped || got.Reason == "Error" ||
+		st.count(id, MutationStopped) != 1 || st.count(id, MutationFailed) != 0 {
+		t.Fatalf("a sandbox a request stopped is recorded %s %q; journal %v", got.Phase, got.Reason, st.mutations(id))
+	}
+}
+
+// TestAnEndTheControlPlaneUndoesIsNotRecorded: a sandbox killed for memory
+// with room under its ceiling is started again at a larger size, and no pass
+// writes it ended: not before the loop has read the kill, and not while the
+// start is in flight and the runtime holds no workload. Killed at its
+// ceiling, nothing starts it again, and that end is written once.
+func TestAnEndTheControlPlaneUndoesIsNotRecorded(t *testing.T) {
+	c, d, events, id := sizedController(t, v1.ResourceMax{Memory: "768Mi"})
+	started := len(events.of(MutationStarted))
+	inFlight := 0
+	d.set2(func(d *sizeDriver) {
+		d.onStart = func(id string) {
+			endWorkload(d.fakeDriver, id, driver.Stopped, "", nil)
+			reap(t, c, 1)
+			inFlight++
+			if got := stored(t, c, id).Status; got.Phase != PhaseStarting || got.Reason != v1.ReasonMemoryRaised {
+				t.Errorf("a pass during the start left the record %s %q, want Starting MemoryRaised", got.Phase, got.Reason)
+			}
+		}
+	})
+	d.kill(id)
+	reap(t, c, 1)
+	if got := stored(t, c, id).Status.Phase; got != driver.Running {
+		t.Errorf("a pass that met the kill first wrote %s, want the record as it was", got)
+	}
+	readSizes(t, c)
+	reap(t, c, 1)
+	if got := stored(t, c, id).Status; inFlight != 1 || got.Phase != driver.Running || got.Resources.Memory != "768Mi" {
+		t.Fatalf("after %d starts the sandbox is %s at %s", inFlight, got.Phase, got.Resources.Memory)
+	}
+	noLifecycleRecord(t, events, started)
+
+	d.kill(id)
+	reap(t, c, 3)
+	if got := stored(t, c, id).Status; got.Phase != PhaseFailed || got.Reason != reasonOOMKilled || len(events.of(MutationFailed)) != 1 {
+		t.Fatalf("a sandbox killed at its ceiling is recorded %s %q with %d sandbox.failed, want Failed OOMKilled and one",
+			got.Phase, got.Reason, len(events.of(MutationFailed)))
+	}
+}
+
+// TestAPreemptionWhoseWriteWasLostIsFinished: a sandbox the scheduler stopped
+// and could not write back into its queue is not recorded ended while what it
+// was stopped for still waits. The scheduler's next pass requeues it, and it
+// runs again when there is room.
+func TestAPreemptionWhoseWriteWasLostIsFinished(t *testing.T) {
+	st := newDurable(true)
+	c, d, _ := scheduled(t, v1.SchedulingQueued, v1.Capacity{Sandboxes: 1}, Options{Store: st})
+	victim := mustCreate(t, c, preemptible("victim", "1", 0), "alice").Status.ID
+	obj, owner := asking("head", "bob", "1", 5)
+	head := mustCreate(t, c, obj, owner).Status.ID
+	down := errors.New("the store does not answer")
+	st.mu.Lock()
+	st.writeErr = down
+	st.mu.Unlock()
+	if err := c.Schedule(t.Context()); !errors.Is(err, down) {
+		t.Fatalf("a pass over a store that does not answer: %v", err)
+	}
+	if got := d.state(victim).Phase; got != driver.Stopped {
+		t.Fatalf("the runtime reports the victim %s, want it stopped", got)
+	}
+	st.mu.Lock()
+	st.writeErr = nil
+	st.mu.Unlock()
+	reap(t, c, 1)
+	schedule(t, c)
+	if got := read(t, c, victim); !requeued(got) || st.count(victim, MutationStopped) != 1 {
+		t.Fatalf("the victim is %s %q; journal %v", got.Status.Phase, got.Status.Reason, st.mutations(victim))
+	}
+	deleteSandbox(t, c, head)
+	schedule(t, c)
+	if got := read(t, c, victim).Status.Phase; got != driver.Running {
+		t.Fatalf("the victim is %s with room free, want it running", got)
+	}
+
+	// The same stop with nothing waiting is an end like any other.
+	endWorkload(d, victim, driver.Stopped, "", nil)
+	reap(t, c, 1)
+	if got := read(t, c, victim).Status.Phase; got != driver.Stopped {
+		t.Fatalf("a preemptible sandbox that ended with nothing waiting is %s, want it stopped", got)
+	}
+}
+
+// TestAFailedSandboxKeepsAnIdentityItCanStartWith: a sandbox whose main
+// process failed is started again on its workspace, so its token is renewed
+// while its runtime holds it, as a stopped one's is.
+func TestAFailedSandboxKeepsAnIdentityItCanStartWith(t *testing.T) {
+	c, d, clock, _ := withTokens(t, 3*time.Hour, Options{})
+	id := created(t, c, "work").Status.ID
+	code := 1
+	endWorkload(d, id, PhaseFailed, "Error", &code)
+	reap(t, c, 1)
+	if got := read(t, c, id).Status.Phase; got != PhaseFailed {
+		t.Fatalf("the record says %s, want Failed", got)
+	}
+	clock.Advance(2 * time.Hour)
+	reap(t, c, 1)
+	if got := d.tokenOf(id); got != "token-jti-2" {
+		t.Fatalf("a failed sandbox holds %q past two thirds of its lifetime, want the renewed token", got)
+	}
+}

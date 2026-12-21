@@ -64,9 +64,9 @@ a queued or a lost sandbox; the count asks what will run without a check.
 The controller writes a sandbox's phase on every transition it makes:
 the create's settle, a start, a stop, `autoStop`, a preemption and its
 resume, recovery, and a delete. A transition the runtime makes on its
-own, a main process that exits, is not written until the next act on
-the sandbox, because nothing watches the runtime yet ([[005-lifecycle-controller]]).
-Such a sandbox counts as running until then. The count can therefore
+own, a main process that exits, is written by the reaper's next pass
+([[005-lifecycle-controller]]). Such a sandbox counts as running until
+then. The count can therefore
 hold a slot that no longer runs, never the reverse: every path to
 running passes the check or keeps a slot it already held.
 
@@ -134,7 +134,7 @@ volume. An installation that bounds what its subjects keep sets `ttl` or
 | Item | Why |
 |---|---|
 | A second ceiling on stopped sandboxes | the lifetime rules bound them; a ceiling on what does not run is a disk policy an admission endpoint already expresses through `ttl` and `autoDelete` |
-| Writing a runtime's own transitions | the watch of [[005-lifecycle-controller]]; until it is built a self-exited sandbox counts until its next act |
+| Writing a runtime's own transitions | the watch of [[005-lifecycle-controller]]; until it is built a self-exited sandbox counts until the reaper's next pass |
 | The environment's capacity | [[020-scheduling-and-sets]] counts resources, not subjects, and is unchanged |
 
 ## Acceptance criteria

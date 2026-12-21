@@ -54,8 +54,8 @@ stateDiagram-v2
   Starting --> Running: Ready condition true (watch)
   Starting --> Failed: terminal error, reason DriverFailed (watch)
   Starting --> Lost: object gone (watch)
-  Running --> Stopped: main process exited 0, reason Exited (watch)
-  Running --> Failed: main process exited non-zero or killed, reason Exited or OOMKilled (watch)
+  Running --> Stopped: main process exited 0, reason Exited (reaper)
+  Running --> Failed: main process exited non-zero or killed, reason Exited or OOMKilled (reaper)
   Running --> Stopping: Stop (API), autoStop (reaper), preemption (scheduler)
   Stopping --> Stopped: (watch)
   Stopped --> Starting: Start (API)
@@ -146,9 +146,9 @@ back, and a start of it is `phase_conflict` because the start is being
 made. Its driver reports the workload killed for memory, or absent
 while the start replaces it, and the controller presents it as
 `Starting` wherever a driver's read becomes a sandbox's status: the
-read behind every API answer, the status it stores, and the observed
-index. The reason says at which size: `MemoryRaised` where it is
-started at a larger one, and `MemoryNotRaised` where no larger size
+read behind every API answer, and the status it stores. The reason
+says at which size: `MemoryRaised` where it is started at a larger one,
+and `MemoryNotRaised` where no larger size
 could be placed a moment ago and it is started at the size it holds,
 so that a kill there does not leave it down. The presentation is
 computed from the read itself by the decision the sizing loop acts on,
@@ -277,8 +277,7 @@ One loop on one replica, under `Lease` named `reaper` with a 15 second
 TTL where the store provides one ([[010-state]]), one tick per
 `ReapInterval`. On each tick, for every environment whose phase is
 `Ready` ([[021-data-plane-workers]]), it reads `List` from the driver
-and, treating an error as no list rather than an empty one, feeds it
-to `Store.Observed.Rebuild` for that environment and applies the
+and, treating an error as no list rather than an empty one, applies the
 rules, first match wins, for every sandbox. Every input is read from
 the driver's stamped identity ([[004-runtime-contract]]), so the loop
 runs from the substrate alone after a restart without a durable store;
@@ -298,6 +297,21 @@ its `ttl` has passed, as it deletes a sandbox in any phase; `autoDelete`
 counts from a stop and is not asked of a failed sandbox; and `autoStop`
 is asked of a running one alone. A failed sandbox nobody starts is
 therefore removed by its `ttl` and by nothing else but a delete.
+
+A sandbox no deadline rule claims, whose workload its driver reports
+ended while the record still says `Running` or `Starting`, is written
+as the driver reports it: `Stopped` or `Failed`, with the exit code and
+the driver's reason, or `Exited` where the driver names none, and one
+`sandbox.stopped` or `sandbox.failed`. The write is what gives back the
+owner's slot and the environment's capacity, and it wakes the scheduler
+for what waits behind them. The sandbox is read again under the
+controller's lock first, and is written only where a reader of it is
+told that it ended: one the control plane is starting again for its
+memory has not ([[078-self-sizing-sandboxes]]), and a preemption whose
+write was lost is left for the scheduler's next pass to finish
+([[020-scheduling-and-sets]]). A start of the sandbox afterwards is the
+start of any stopped or failed one, and its token is renewed meanwhile
+as a stopped sandbox's is.
 
 A pool entry is asked of no rule at all. It carries no owner and no
 deadline, so none of them could fire on it, and its lifecycle belongs to the
@@ -386,6 +400,7 @@ store behind `Store` ([[010-state]]); the token's shape
 | A narrowing update and an owner's widening update each keep the effective boundary within both manifests at every instant, observed through fake gateway and driver | `TestUpdateNeverWidensMidChange` | not built |
 | `Change.Volumes` is sent only while `Stopped`; a secret update re-pushes; a secret delete re-pushes and writes `notInjectable` | `TestUpdatePaths` | not built |
 | A start of a `Failed` sandbox whose runtime holds its workspace runs the workload again on it, whatever reason the runtime gave, and the started sandbox carries nothing of the failure; a start of one the control plane failed itself, or that its runtime no longer holds, is `phase_conflict` naming why, and reaches no runtime | `TestAFailedSandboxStartsAgain`, `TestAFailureTheControlPlaneRecordedIsNotStarted`, `TestAFailedSandboxIsStartedAgainWithItsWorkspace` and `TestAStartOfASandboxThatNeverRanIsRefused` over HTTP, `k8s.TestAFailedSandboxIsStartedOnItsClaim` and `k8s.TestAStartOfAFailedCreateOnTheClusterIsRefused` on a client double, `TestClusterAFailedSandboxIsStartedWithItsWorkspace` on kind | built. On a single-node cluster, for a main process that exited non-zero and for a container killed for memory with no ceiling, the sandbox read `Failed` and stayed so, and a start had it `Running` on the same claim in 1.0 to 1.3 seconds with the file written before the failure read back and the one under `/tmp` gone |
+| A main process that ends by itself is recorded by the next pass as its driver reports it, with one record however many passes follow; the owner's slot and the capacity are given back, what waits behind is placed, and the sandbox can be started again. No end is recorded that the control plane is undoing, or that is no longer so when the sandbox is read again | `TestAWorkloadThatEndedIsRecorded`, `TestAStartThatEndedAtOnceIsRecorded`, `TestTheQueueBehindAWorkloadThatEndedMoves`, `TestAnEndTheControlPlaneUndoesIsNotRecorded`, `TestAnEndIsReadAgainBeforeItIsWritten`, `TestAPreemptionWhoseWriteWasLostIsFinished`, `TestAFailedSandboxKeepsAnIdentityItCanStartWith` | built |
 | A server that refuses the start of a sandbox whose main process failed, starts it on an empty workspace, or answers the start and runs nothing fails the suite | conformance case `case005StartAfterFailure`, `TestTheStartAfterFailureCaseReadsEveryAnswer` | built |
 | A start of a failed sandbox is held to the owner's count ceiling, is one start however the workload then ends, and is refused while the control plane is starting the sandbox at a larger size itself | `TestAStartOfAFailedSandboxIsHeldToTheCountCeiling`, `TestAStartOfAFailedSandboxIsOneStart`, `TestAKillAtOrUnderAMemoryCeilingAndAStart` | built |
 | A failed sandbox is deleted by its `ttl` and is asked of neither `autoDelete` nor `autoStop` | `TestReaperRules` | built |

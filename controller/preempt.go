@@ -105,6 +105,26 @@ func (c *Controller) victims(environment string, head v1.Sandbox) ([]v1.Sandbox,
 	return chosen, nil
 }
 
+// wouldPreempt reports whether the scheduler would stop this sandbox now to
+// place one that waits. It runs under the controller's lock.
+func (c *Controller) wouldPreempt(obj v1.Sandbox) (bool, error) {
+	environment := obj.Status.Environment
+	for _, queue := range c.queues(environment) {
+		line, err := c.line(environment, queue)
+		if err != nil {
+			return false, err
+		}
+		chosen, err := c.victims(environment, line[0])
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(chosen, func(v v1.Sandbox) bool { return v.Status.ID == obj.Status.ID }) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // preempt stops the victims a head needs and requeues each, and reports
 // whether it stopped any. A victim that cannot be stopped ends the
 // preemption: the head is not placed on this pass, and the victims already

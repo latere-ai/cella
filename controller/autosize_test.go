@@ -2251,7 +2251,7 @@ func TestAStartAtTheSameSizeWaitsOutItsBackoff(t *testing.T) {
 // sandbox is starting, with the size it reached and the move counted: the
 // stored status is what a read answers with when the driver cannot be
 // reached, and it never says Failed for a sandbox the next reading moves
-// again. At the ceiling the same read is recorded as the failure it is.
+// again. At the ceiling the same read is a failure, and is recorded as one.
 func TestAWorkloadKilledAgainAsAMoveStartsItIsRecordedAsStarting(t *testing.T) {
 	kept := func(c *Controller, id string) v1.SandboxStatus {
 		c.mu.Lock()
@@ -2278,14 +2278,18 @@ func TestAWorkloadKilledAgainAsAMoveStartsItIsRecordedAsStarting(t *testing.T) {
 	}
 
 	// The move reached the ceiling and the workload was killed there: that
-	// is the failure, and is recorded as one.
-	c, d, _, id = sizedController(t, v1.ResourceMax{Memory: "768Mi"})
+	// is the failure, and the reaper's next pass records it as one.
+	c, d, events, id = sizedController(t, v1.ResourceMax{Memory: "768Mi"})
 	d.set2(func(d *sizeDriver) { d.needs = gi })
 	d.kill(id)
 	readSizes(t, c)
+	reap(t, c, 2)
 	if got := kept(c, id); got.Phase != PhaseFailed || got.Reason != reasonOOMKilled || got.Resources.Memory != "768Mi" || got.Moves != 1 {
 		t.Fatalf("after a move to the ceiling whose workload was killed there the stored status is %s %q at %s with %d moves, want Failed OOMKilled at 768Mi with one",
 			got.Phase, got.Reason, got.Resources.Memory, got.Moves)
+	}
+	if failed := events.of(MutationFailed); len(failed) != 1 {
+		t.Fatalf("a workload killed at its ceiling recorded %d sandbox.failed, want one", len(failed))
 	}
 	if got := readNow(t, c, id); got.Status.Phase != PhaseFailed || got.Status.Reason != reasonOOMKilled {
 		t.Fatalf("it reads %s %q, want Failed OOMKilled", got.Status.Phase, got.Status.Reason)
