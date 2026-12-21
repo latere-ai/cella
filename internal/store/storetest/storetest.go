@@ -23,10 +23,7 @@ import (
 	"testing"
 	"time"
 
-	v1 "latere.ai/x/cella/manifest/v1"
-
 	"latere.ai/x/cella/internal/store"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // TB is the part of testing.TB the cases use. testing.TB cannot be implemented
@@ -60,7 +57,6 @@ var cases = []struct {
 	{"Status", status},
 	{"Sizes", sizes},
 	{"Transactions", transactions},
-	{"Observed", observed},
 	{"Journal", journal},
 	{"Follow", follow},
 	{"Sequence", sequence},
@@ -422,77 +418,6 @@ func transactions(t TB, open Opener) {
 	if got := get(t, s, "sbx_a"); got.Version != 1 {
 		t.Errorf("the committed object is at version %d, want 1", got.Version)
 	}
-}
-
-// observed: the index one environment's list rebuilds.
-func observed(t TB, open Opener) {
-	s := opened(t, open, Key)
-	ctx := context.Background()
-	put(t, s, object("sbx_a", "alice", "one"), 0)
-	with(t, s, func(tx store.Tx) error {
-		return tx.Desired().PutStatus(ctx, store.KindSandbox, "sbx_a", "", nil, []byte(`{"phase":"Running"}`))
-	})
-	with(t, s, func(tx store.Tx) error {
-		if err := tx.Observed().Put(ctx, "env_one", state("sbx_a", "alice", "Running")); err != nil {
-			return err
-		}
-		return tx.Observed().Put(ctx, "env_two", state("sbx_z", "alice", "Running"))
-	})
-	with(t, s, func(tx store.Tx) error {
-		got, environment, err := tx.Observed().Get(ctx, "sbx_a")
-		if err != nil {
-			return err
-		}
-		if environment != "env_one" || got.Phase != driver.Running || got.Labels["tier"] != "prod" {
-			t.Errorf("the observed row is %+v on %q", got, environment)
-		}
-		return nil
-	})
-	fails(t, s, store.ErrNotFound, "an observed row that is not there", func(tx store.Tx) error {
-		_, _, err := tx.Observed().Get(ctx, "sbx_gone")
-		return err
-	})
-	// Rebuild replaces the rows of one environment and no other's.
-	with(t, s, func(tx store.Tx) error {
-		return tx.Observed().Rebuild(ctx, "env_one", []driver.State{state("sbx_b", "alice", "Stopped")})
-	})
-	with(t, s, func(tx store.Tx) error {
-		rows, _, err := tx.Observed().List(ctx, store.Filter{}, store.Page{})
-		if err != nil {
-			return err
-		}
-		if got := stateIDs(rows); !equal(got, []string{"sbx_b", "sbx_z"}) {
-			t.Errorf("after a rebuild of one environment the index holds %v", got)
-		}
-		rows, _, err = tx.Observed().List(ctx, store.Filter{Environment: "env_one"}, store.Page{})
-		if err != nil {
-			return err
-		}
-		if got := stateIDs(rows); !equal(got, []string{"sbx_b"}) {
-			t.Errorf("the rebuilt environment holds %v", got)
-		}
-		return nil
-	})
-	after := get(t, s, "sbx_a")
-	sameJSON(t, after.Status, []byte(`{"phase":"Running"}`), "the status after a rebuild")
-	if after.Version != 1 {
-		t.Errorf("a rebuild moved the desired row to version %d", after.Version)
-	}
-	// A rebuild with nothing empties the environment: an environment whose
-	// driver reports no object has none, and the lost rule reads that.
-	with(t, s, func(tx store.Tx) error {
-		return tx.Observed().Rebuild(ctx, "env_one", nil)
-	})
-	with(t, s, func(tx store.Tx) error {
-		rows, _, err := tx.Observed().List(ctx, store.Filter{Environment: "env_one"}, store.Page{})
-		if err != nil {
-			return err
-		}
-		if len(rows) != 0 {
-			t.Errorf("an empty rebuild left %d row(s)", len(rows))
-		}
-		return nil
-	})
 }
 
 // journal: one sequence per object, newest first, pruned by age.
@@ -1337,24 +1262,7 @@ func labeled(o store.Object, tier, phase, environment string) store.Object {
 	return o
 }
 
-// state is one observed sandbox.
-func state(id, owner, phase string) driver.State {
-	return driver.State{
-		ID: id, Owner: owner, Name: id, Phase: v1.ParseSandboxPhase(phase),
-		Labels:    map[string]string{"tier": "prod"},
-		CreatedAt: time.Now().UTC().Truncate(time.Millisecond),
-	}
-}
-
 func ids(rows []store.Object) []string {
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, row.ID)
-	}
-	return out
-}
-
-func stateIDs(rows []driver.State) []string {
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, row.ID)

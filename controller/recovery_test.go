@@ -19,19 +19,16 @@ import (
 )
 
 // durableStore is design 010's store as the controller reads it: one row per
-// object with the mutation that wrote it, and the observed index a rebuild
-// replaces. The adapters of internal/store are the real ones; this is the
-// contract, so a controller test states what it needs from a store and not how
-// Postgres holds it.
+// object with the mutation that wrote it. The adapters of internal/store are
+// the real ones; this is the contract, so a controller test states what it
+// needs from a store and not how Postgres holds it.
 type durableStore struct {
-	mu       sync.Mutex
-	objects  map[string]v1.Sandbox
-	journal  []journalRow
-	observed map[string][]driver.State
-	rebuilds int
+	mu      sync.Mutex
+	objects map[string]v1.Sandbox
+	journal []journalRow
 
-	durable                         bool
-	writeErr, removeErr, rebuildErr error
+	durable             bool
+	writeErr, removeErr error
 	// live refuses a write under an ended context, as a database connection
 	// does, where the zero store takes any context.
 	live bool
@@ -40,7 +37,7 @@ type durableStore struct {
 type journalRow struct{ object, mutation string }
 
 func newDurable(durable bool) *durableStore {
-	return &durableStore{objects: map[string]v1.Sandbox{}, observed: map[string][]driver.State{}, durable: durable}
+	return &durableStore{objects: map[string]v1.Sandbox{}, durable: durable}
 }
 
 func (s *durableStore) Load() (map[string]v1.Sandbox, error) {
@@ -86,17 +83,6 @@ func (s *durableStore) Remove(ctx context.Context, id, mutation string) error {
 	return nil
 }
 
-func (s *durableStore) Rebuild(_ context.Context, environment string, states []driver.State) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.rebuildErr != nil {
-		return s.rebuildErr
-	}
-	s.rebuilds++
-	s.observed[environment] = slices.Clone(states)
-	return nil
-}
-
 // mutations is one object's journal in the order it was written.
 func (s *durableStore) mutations(id string) []string {
 	s.mu.Lock()
@@ -108,13 +94,6 @@ func (s *durableStore) mutations(id string) []string {
 		}
 	}
 	return out
-}
-
-// index is what the last rebuild left for one environment.
-func (s *durableStore) index(environment string) ([]driver.State, int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.observed[environment]), s.rebuilds
 }
 
 // recovering opens a controller over the durable store and a fake driver.
@@ -447,36 +426,61 @@ func TestRecoveryWaitsOutTheBackoff(t *testing.T) {
 	}
 }
 
-// TestRebuildPerTick: the observed index is replaced from the same list the
-// deadline rules run over, and a rebuild that fails holds the lost rule for
-// that tick rather than reporting a sandbox the driver has.
-func TestRebuildPerTick(t *testing.T) {
-	c, d, _, st := recovering(t, true, Options{})
+// TestAStoreThatDoesNotAnswerUsesUpNoAttempt: the lost rule writes what it is
+// about to do before it asks the driver, so with the store gone nothing is
+// recreated and nothing is reported lost. The ticks that found the store gone
+// are not attempts, so the sandbox still recovers once the store answers.
+func TestAStoreThatDoesNotAnswerUsesUpNoAttempt(t *testing.T) {
+	c, d, clock, st := recovering(t, true, Options{RecoveryAttempts: 3})
 	obj := created(t, c, "work")
+	id := obj.Status.ID
+	gone := errors.New("the store is unreachable")
+	answers := func(err error) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.writeErr = err
+	}
+	vanish(d, id)
+	answers(gone)
+	if _, err := c.Reap(t.Context()); !errors.Is(err, gone) {
+		t.Fatalf("the tick returned %v, want the store's failure", err)
+	}
+	if got, _ := c.Get(t.Context(), id, "alice"); got.Status.Phase == PhaseLost {
+		t.Error("a sandbox was reported lost and the store does not hold it")
+	}
+
+	// The first attempt is refused by the environment, so the row says
+	// Recovering while the store is gone again.
+	answers(nil)
+	d.set(func(d *fakeDriver) { d.createErr = errors.New("no room") })
+	if _, err := c.Reap(t.Context()); err == nil {
+		t.Fatal("the recreation was refused and the tick reported nothing")
+	}
+	d.set(func(d *fakeDriver) { d.createErr = nil })
+	answers(gone)
+	creates := d.createdCount()
+	for range 2 {
+		clock.Advance(recoveryCeiling)
+		if _, err := c.Reap(t.Context()); !errors.Is(err, gone) {
+			t.Fatalf("the tick returned %v, want the store's failure", err)
+		}
+	}
+	if n := d.createdCount(); n != creates {
+		t.Errorf("the driver was asked %d time(s) for a sandbox the store could not record", n-creates)
+	}
+	answers(nil)
+	clock.Advance(recoveryCeiling)
 	if _, err := c.Reap(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	states, rebuilds := st.index("default")
-	if rebuilds == 0 || len(states) != 1 || states[0].ID != obj.Status.ID {
-		t.Fatalf("the index holds %+v after %d rebuild(s)", states, rebuilds)
-	}
-
-	boom := errors.New("the store is unreachable")
-	st.mu.Lock()
-	st.rebuildErr = boom
-	st.mu.Unlock()
-	vanish(d, obj.Status.ID)
-	if _, err := c.Reap(t.Context()); !errors.Is(err, boom) {
-		t.Fatalf("the tick returned %v, want the store's failure", err)
-	}
-	if got, _ := c.Get(t.Context(), obj.Status.ID, "alice"); got.Status.Phase == PhaseLost {
-		t.Error("a sandbox was reported lost on a tick whose index was not rebuilt")
+	if got, err := c.Get(t.Context(), id, "alice"); err != nil || got.Status.Phase != driver.Running {
+		t.Fatalf("the sandbox is %s %s after the store came back: %v", got.Status.Phase, got.Status.Reason, err)
 	}
 }
 
-// TestRebuildIsNotAskedOfASnapshotStore: a store that is only a Store has no
-// observed index, and the lost rule still runs from the driver's list.
-func TestRebuildIsNotAskedOfASnapshotStore(t *testing.T) {
+// TestTheLostRuleOverASnapshotStore: a store that is only a Store is no less
+// a store for the lost rule, which reads the driver's list alone.
+func TestTheLostRuleOverASnapshotStore(t *testing.T) {
 	c, d, _ := newFake(t, Options{LostGrace: time.Minute})
 	obj := created(t, c, "work")
 	vanish(d, obj.Status.ID)

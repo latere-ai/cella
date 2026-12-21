@@ -501,7 +501,6 @@ func TestVocabulariesAgree(t *testing.T) {
 		{store.OpSave, metrics.OpSave},
 		{store.OpWrite, metrics.OpWrite},
 		{store.OpRemove, metrics.OpRemove},
-		{store.OpRebuild, metrics.OpRebuild},
 		{store.OpEvents, metrics.OpEvents},
 		{store.OpAcquire, metrics.OpAcquire},
 	} {

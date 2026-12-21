@@ -2523,48 +2523,6 @@ func TestRaisingTheCeilingStartsAKilledSandboxAgain(t *testing.T) {
 	}
 }
 
-// TestTheObservedIndexHoldsNoRisingSandboxAsFailed: the index the reaper
-// rebuilds from the driver's list holds a sandbox the control plane is
-// starting again as Starting, as every read answers it, and one killed at
-// its ceiling as the driver reports it.
-func TestTheObservedIndexHoldsNoRisingSandboxAsFailed(t *testing.T) {
-	clock := newClock()
-	d := newSizeDriver(clock, v1.Autosize{CPU: true, Memory: true})
-	store := newDurable(true)
-	c := openController(t, Options{Driver: d, Clock: clock, Store: store})
-	rising, err := realized(t.Context(), c, sizedSandbox(v1.ResourceMax{Memory: "4Gi"}), "alice", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terminal := sizedSandbox(v1.ResourceMax{Memory: "256Mi"})
-	terminal.Metadata.Name = "at-its-ceiling"
-	atCeiling, err := realized(t.Context(), c, terminal, "alice", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.kill(rising.Status.ID)
-	d.kill(atCeiling.Status.ID)
-	d.put(driver.State{ID: "sbx_untracked", Phase: PhaseFailed, Reason: reasonOOMKilled, CreatedAt: epoch})
-	if _, err := c.Reap(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	rows, _ := store.index(c.environment)
-	got := map[string]string{}
-	for _, row := range rows {
-		got[row.ID] = string(row.Phase) + " " + row.Reason
-	}
-	want := map[string]string{
-		rising.Status.ID:    string(PhaseStarting) + " " + v1.ReasonMemoryRaised,
-		atCeiling.Status.ID: string(PhaseFailed) + " " + reasonOOMKilled,
-		"sbx_untracked":     string(PhaseFailed) + " " + reasonOOMKilled,
-	}
-	for id, phase := range want {
-		if got[id] != phase {
-			t.Errorf("the index holds %s as %q, want %q", id, got[id], phase)
-		}
-	}
-}
-
 // TestAKillBeforeTheFirstReadIsNoFailedRecord: a main process that needs
 // more memory than the sandbox starts with is killed before the create's own
 // first read. With room under the ceiling that read is written as it is

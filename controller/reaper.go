@@ -141,9 +141,8 @@ func (c *Controller) RunReaper(ctx context.Context) {
 	defer stop()
 	// The first tick runs at once rather than one interval in. It is the
 	// start-up reconcile of design 005: desired state has just been read from
-	// the store, the observed index is whatever the last process left, and
-	// everything this environment holds is compared against the driver before
-	// the process serves its first request.
+	// the store, and everything this environment holds is compared against
+	// the driver before the process serves its first request.
 	c.tick(ctx)
 	for {
 		select {
@@ -228,27 +227,6 @@ func (c *Controller) reapEnvironment(ctx context.Context, environment string) (i
 	// rules below start and cannot finish is retried at the next tick, not
 	// twice in this one.
 	cutShort := c.deleting(environment)
-	// The observed index is what the lost rule reads, and it is rebuilt from
-	// the same list the deadline rules run over, so one tick has one view of
-	// the environment. A rebuild that fails holds the lost rule for that
-	// tick: its input is the index, and a stale index would report a sandbox
-	// lost that the driver has.
-	rebuilt := true
-	if c.durable != nil {
-		// The index holds what desired state can be compared against, and a
-		// pool entry has no desired row, so entries are left out of it.
-		observed := slices.DeleteFunc(slices.Clone(states), func(s driver.State) bool { return s.Pool })
-		// A sandbox the control plane is starting again at a larger size is
-		// indexed as starting, as every read of it answers, so no store
-		// holds as failed a sandbox that is on its way back (spec 078).
-		for i := range observed {
-			observed[i] = c.presentState(observed[i], d)
-		}
-		if err := c.durable.Rebuild(ctx, environment, observed); err != nil {
-			rebuilt = false
-			failed = errors.Join(failed, fmt.Errorf("reaper: rebuilding the observed index: %w", err))
-		}
-	}
 	for _, s := range states {
 		if s.Pool {
 			// A pool entry is not a sandbox: nobody owns it, it carries no
@@ -288,9 +266,6 @@ func (c *Controller) reapEnvironment(ctx context.Context, environment string) (i
 	finished, err := c.finishDeletes(ctx, cutShort)
 	acted += finished
 	failed = errors.Join(failed, err)
-	if !rebuilt {
-		return acted, failed
-	}
 	for _, id := range c.vanished(environment, states) {
 		done, err := c.enforceLost(ctx, id, now)
 		if err != nil {

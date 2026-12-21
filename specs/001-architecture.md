@@ -312,7 +312,7 @@ Two states, two truths. Desired state is the resolved manifest, the
 thing a caller applied; it is the control plane's and lives in the
 store. Observed state is what the data plane reports: phase, timestamps,
 the resource shape granted, the labels the driver stamped; it is the
-driver's and is rebuilt from it at start and after a lost watch. The
+driver's and is read from it on every tick of the reaper. The
 controller's job is to make observed match desired. With `CELLA_DB_URL`
 set, desired state survives a control plane restart and a data plane
 that lost the object: a sandbox whose driver reports `Lost` is
@@ -365,10 +365,9 @@ new entry is a row with a reason.
    reads back is what the data plane was asked for, every default
    included and visible.
 2. Desired state is the control plane's; observed state is the data
-   plane's. The observed index in the store is a cache rebuilt from the
-   driver and never authoritative: a lifecycle decision that reads it
-   acts on what the driver last reported, and no observed state
-   overwrites desired state.
+   plane's. The store keeps no copy of observed state: a lifecycle
+   decision acts on what the driver reports when it is asked, and no
+   observed state overwrites desired state.
 3. `cellad` verifies identity and issues none for people. The tokens it
    mints identify sandboxes and environments.
 4. Permission is a decision from outside. An unavailable decision is a

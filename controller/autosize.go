@@ -726,22 +726,6 @@ func (c *Controller) present(obj v1.Sandbox, state driver.State, d driver.Driver
 	return out
 }
 
-// presentState is present for a driver's state on its way to a store: the
-// phase and the reason a read of the sandbox would answer. A state with no
-// desired sandbox behind it is the driver's own and is left as it is.
-func (c *Controller) presentState(state driver.State, d driver.Driver) driver.State {
-	c.mu.Lock()
-	obj, held := c.objects[state.ID]
-	c.mu.Unlock()
-	if !held {
-		return state
-	}
-	if reason, _ := c.rising(obj, state, d); reason != "" {
-		return risen(state, reason)
-	}
-	return state
-}
-
 // risen is a driver's state with the phase and the reason a sandbox on its
 // way back reads as.
 func risen(state driver.State, reason string) driver.State {

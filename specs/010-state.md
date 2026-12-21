@@ -22,17 +22,16 @@ Two states. Desired state is what a caller applied, resolved: every
 with the status the controller writes beside it. It is the control
 plane's and lives in the store. Observed state is what the data plane
 reports about a sandbox: phase, timestamps, the shape granted, the
-labels the driver stamped. It is the driver's, and the store keeps a
-copy as an index, rebuilt from the driver at start and after a lost
-watch. Beside them the store keeps secret values encrypted, the
-revocation list for tokens, the spawn ledger, the event journal, and
-the worker operation queue. Everything lives in
-memory by default and in Postgres when `CELLA_DB_URL` is set. A
-durable store is what lets a sandbox the data plane lost be recreated
-rather than forgotten, and what lets several control plane replicas
-share one set of desired sandboxes, one queue of them and one set of
-workers; an in-memory store is what
-lets one binary run on a laptop with nothing beside it.
+labels the driver stamped. It is the driver's and the store keeps no
+copy of it. Beside desired state the store keeps secret values
+encrypted, the revocation list for tokens, the spawn ledger, the event
+journal, and the worker operation queue. Everything lives in memory by
+default and in Postgres when `CELLA_DB_URL` is set. A durable store is
+what lets a sandbox the data plane lost be recreated rather than
+forgotten, and what lets several control plane replicas share one set
+of desired sandboxes, one queue of them and one set of workers; an
+in-memory store is what lets one binary run on a laptop with nothing
+beside it.
 
 This spec is `internal/store`'s implementation contract. The narrow
 interfaces `controller` declares for itself ([[005-lifecycle-controller]])
@@ -40,7 +39,7 @@ are satisfied by an adapter in `internal/serve` over this store.
 
 ## Current state
 
-[[043-postgres-store]] builds `internal/store`, both adapters, and one suite over them: desired state with a version, the observed index, the journal's append and read, the leases, and the secret value envelope. The seams it leaves are the revocations, the queue and the operations: their tables are in the schema and their interfaces are declared, with no accessor on `Tx` until a caller exists. [[026-direct-control-plane]]'s locked file snapshot stays for a single process with `CELLA_DATA_DIR` and no database.
+[[043-postgres-store]] builds `internal/store`, both adapters, and one suite over them: desired state with a version, the journal's append and read, the leases, and the secret value envelope. The seams it leaves are the revocations, the queue and the operations: their tables are in the schema and their interfaces are declared, with no accessor on `Tx` until a caller exists. [[026-direct-control-plane]]'s locked file snapshot stays for a single process with `CELLA_DATA_DIR` and no database.
 
 Design provenance: The hosted platform kept all product state in Postgres and
 read runtime truth from labels; the split into desired and observed is
@@ -63,7 +62,6 @@ type Store interface {
 
 type Tx interface {
 	Desired() Desired
-	Observed() Observed
 	Values() Values
 	Revocations() Revocations
 	Keys() Keys
@@ -83,16 +81,9 @@ type Desired interface {
 	List(ctx context.Context, kind string, f Filter, page Page) (objs []v1.Object, next string, err error)
 	Delete(ctx context.Context, kind, id string) error // marks deleted; the row stays until the journal is drained
 	Count(ctx context.Context, kind, owner string) (int, error) // excludes phase Deleting and deleted rows (007)
-	PutStatus(ctx context.Context, kind, id string, status any) error // the controller's; Rebuild never touches it
+	PutStatus(ctx context.Context, kind, id string, status any) error // the controller's
 	LastApplied(ctx context.Context, id string) (*v1.Sandbox, error)
 	SetLastApplied(ctx context.Context, id string, s *v1.Sandbox) error
-}
-
-type Observed interface {
-	Put(ctx context.Context, environment string, s runtime.State) error
-	Get(ctx context.Context, id string) (runtime.State, string, error) // state and its environment
-	List(ctx context.Context, f Filter, page Page) ([]runtime.State, string, error)
-	Rebuild(ctx context.Context, environment string, states []runtime.State) error // replaces that environment's rows only
 }
 
 type Values interface { // secret values; the one decrypting method has one caller, egress.Compile (018)
@@ -172,9 +163,8 @@ in between is `ErrVersionConflict`, which [[008-api]] returns as 409
 reused after delete. An environment's id is its name, so a create of a
 deleted environment's name takes its row, at the version after the
 deleted one's. Status carries the controller's own phases,
-`Queued` and `Recovering`, which no driver reports and `Rebuild`
-never removes. `Count` is the count ceiling's query
-([[007-admission]]).
+`Queued` and `Recovering`, which no driver reports. `Count` is the
+count ceiling's query ([[007-admission]]).
 
 A sandbox's row holds two values that are credentials: the values of
 `spec.env` and the gateway credential in `status.egressState`. With
@@ -235,13 +225,13 @@ under the next key.
 
 ### Observed state
 
-One row per sandbox per environment, the driver's `State` as JSON
-beside its stamped identity as columns, and the environment id.
-`Rebuild` replaces the rows of one environment inside one transaction
-and leaves every other environment's and every `objects` row alone;
-after it, a desired sandbox with no observed counterpart is `Lost` and
-the controller acts. `status.driver` and `status.isolation` come from
-the environment's own status, not from this table.
+The store holds none. The reaper lists an environment's driver on each
+tick and compares the list with desired state: a desired sandbox the
+driver does not hold is `Lost` and the controller acts, and a list that
+fails says nothing about any of them. Nothing else read the index an
+earlier version kept, so no code writes or reads its table, `observed`,
+which stays in the schema until a migration drops it. `status.driver`
+and `status.isolation` come from the environment's own status.
 
 ### Secret values
 
@@ -354,7 +344,7 @@ could put back.
 Indexes, one per query shape: `objects (kind, owner, name) unique where
 deleted_at is null`; `objects (kind, owner, phase)` for lists and the
 count; `objects (kind, environment)`; `objects (kind, root)`; a GIN
-index on `objects.labels` for `?label=`; `observed (environment)`;
+index on `objects.labels` for `?label=`;
 `events (object_id, seq)` and `events (next_attempt_at) where acked_at
 is null`; `revocations (exp)`; `environment_keys (environment, jti)` and `environment_keys (expires_at)`; `egress_records (sandbox_id, at desc)`; `operations (environment, state, created_at)`;
 `workers (environment, last_heartbeat)`.
@@ -376,9 +366,9 @@ on unbilled while the control plane denied it existed. If the driver
 were the only truth, a Pod evicted by a node drain would take a
 tenant's environment with it and nothing would notice but the tenant.
 Desired in the store and observed in the driver gives each failure a
-recovery: a driver that lost an object is told to recreate it; a store
-that lost its observed index rebuilds it from labels; the reaper keeps
-running from labels either way.
+recovery: a driver that lost an object is told to recreate it, and the
+reaper keeps running from the driver's labels whatever the store
+holds.
 
 ## Not in this spec
 
@@ -392,11 +382,11 @@ table ([[021-data-plane-workers]]); the `v1.Object` interface
 
 | Criterion | Test that proves it | State |
 |---|---|---|
-| Both stores pass one suite over every method of every interface; the memory store is exempt only from durability across a restart and the schema check | `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` over one `storetest` suite, the second in a test container | built for `Desired`, `Observed`, `Journal`, `Values` and `Leases` ([[043-postgres-store]], [[046-secret-kind]]), and for `Keys` as the suite's `Keys` case ([[067-environment-list-ports-redirect-keys]]); the seams have no accessor yet |
+| Both stores pass one suite over every method of every interface; the memory store is exempt only from durability across a restart and the schema check | `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` over one `storetest` suite, the second in a test container | built for `Desired`, `Journal`, `Values` and `Leases` ([[043-postgres-store]], [[046-secret-kind]]), and for `Keys` as the suite's `Keys` case ([[067-environment-list-ports-redirect-keys]]); the seams have no accessor yet |
 | Writes inside `Tx` commit together or not at all: a desired put plus a debit, and a desired put plus a count check, under a failure injected between them | the `Transactions` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore`, `TestSpawnDebitIsAtomic` | built ([[040-mesh-and-spawn]] closed the ledger half: a spawn's debit, the child's row and its record commit together) |
 | `Put` with a stale version is `ErrVersionConflict`; with the current version it advances it | the `Versions` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
 | `(kind, owner, name)` is unique among live rows and reusable after delete | the `Names` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
-| `Rebuild` for one environment replaces only that environment's observed rows and touches no `objects` row; a desired sandbox with no observed counterpart is reported `Lost` and keeps its `Queued` or `Recovering` status | the `Observed` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
+| A desired sandbox its driver does not list is reported `Lost`; a store that does not answer holds the lost rule and uses up no attempt at a recovery | `TestRecoveryRecreates`, `TestAStoreThatDoesNotAnswerUsesUpNoAttempt` | built |
 | `Count` excludes `Deleting` and deleted rows | the `Count` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[043-postgres-store]]) |
 | A plaintext value is returned by `Open` alone; its only caller in the tree is the control plane's compile path; both stores hold ciphertext; `Rewrap` under a new key leaves every ciphertext byte unchanged and `Open` still works | `TestValuesAreConfined`, `TestRewrapRotatesTheKey` | built ([[043-postgres-store]], [[046-secret-kind]]); the confinement test parses every non-test file and holds `Values.Open` and `Controlled.OpenValue` to one caller each |
 | `Debit` at one remaining unit under contention yields one success; `Credit` restores it | the `Ledger` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[040-mesh-and-spawn]]), with the budget carried by the debit rather than held in the row: `Debit(parentID, budget)`, `Credit`, `Used` and `Forget`, and the count under eight racing debits |

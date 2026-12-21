@@ -10,7 +10,7 @@ import "time"
 type Metrics interface {
 	// StoreQuery observes one operation, named by the method the controller
 	// called. The label is the operation and never the statement, so the
-	// vocabulary is the seven methods below and cannot grow with the schema.
+	// vocabulary is the methods below and cannot grow with the schema.
 	StoreQuery(op string, d time.Duration)
 }
 
@@ -20,7 +20,6 @@ const (
 	OpSave    = "save"
 	OpWrite   = "write"
 	OpRemove  = "remove"
-	OpRebuild = "rebuild"
 	OpEvents  = "events"
 	OpAcquire = "acquire"
 )

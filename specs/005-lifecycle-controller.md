@@ -302,14 +302,14 @@ therefore removed by its `ttl` and by nothing else but a delete.
 A pool entry is asked of no rule at all. It carries no owner and no
 deadline, so none of them could fire on it, and its lifecycle belongs to the
 refill loop that made it ([[020-scheduling-and-sets]],
-[[038-environment-pools]]); the observed index is rebuilt without entries,
-because an entry has no desired row to be compared against.
+[[038-environment-pools]]). An entry has no desired row to be compared
+against, so the lost rule never sees one either.
 
-For an environment that is not `Ready`, nothing is rebuilt and no rule
+For an environment that is not `Ready`, nothing is listed and no rule
 runs: its sandboxes hold whatever phase they had, `Lost` included, and
 the grace does not count, so a merely unreachable worker never has its
 intent deleted. When the environment returns to `Ready`, the next tick
-rebuilds, and every desired sandbox with no observed counterpart is
+lists it, and every desired sandbox its driver does not hold is
 `Lost` and enters the lost rule from that tick.
 
 Activity: the API's exec, attach, input, and file handlers call
@@ -391,8 +391,8 @@ store behind `Store` ([[010-state]]); the token's shape
 | A failed sandbox is deleted by its `ttl` and is asked of neither `autoDelete` nor `autoStop` | `TestReaperRules` | built |
 | Each reaper rule fires at its second and not one before under a fake clock; `never` disables it; a sandbox matching two rules gets the first | `TestReaperRules`, one case per rule and one per tie | built for expired, autoDelete and autoStop ([[037-lifecycle-enforcement]]), and end to end over the native driver as `TestReaperEndToEndOverNative`, which reads the `AutoStop` stop and the `AutoDelete` delete from the act record rather than polling for a state that lasts one `autoDelete` ([[068-reaper-end-to-end-observation]]), for lost ([[043-postgres-store]]) and for token ([[045-workload-tokens]]), whose rule is asked only of a sandbox no deadline rule claimed; a pool entry is asked of none of them, with `TestReaperLeavesPoolEntries` driving one that carries a deadline ([[038-environment-pools]]) |
 | The reaper does not run on a replica without the lease | `TestReaperNeedsTheLease` | built ([[037-lifecycle-enforcement]]) |
-| For an environment that is `Offline`, nothing is rebuilt, no rule runs, and `Lost` does not count the grace; when it returns, lost sandboxes recover | `TestTheReaperHoldsOnAnEnvironmentBelowReady` | built for the first half as `TestTheReaperHoldsOnAnEnvironmentBelowReady`, over a reaper that now passes per environment ([[054-environments-desired-state]]); the `Lost` grace and the recovery on return are not built |
-| An errored `List` rebuilds nothing | `TestListErrorIsNotEmpty` | built, with the observed rebuild and the lost rule it holds ([[043-postgres-store]]) |
+| For an environment that is `Offline`, nothing is listed, no rule runs, and `Lost` does not count the grace; when it returns, lost sandboxes recover | `TestTheReaperHoldsOnAnEnvironmentBelowReady` | built for the first half as `TestTheReaperHoldsOnAnEnvironmentBelowReady`, over a reaper that now passes per environment ([[054-environments-desired-state]]); the `Lost` grace and the recovery on return are not built |
+| An errored `List` is not an empty one: the lost rule reports nothing | `TestListErrorIsNotEmpty` | built ([[043-postgres-store]]) |
 | A token past two thirds of its life is re-minted, re-projected, and the old `jti` revoked in one act | `TestTokenReprojection` under a fake clock | built ([[045-workload-tokens]]); a token whose expiry is already its sandbox's is not rotated, because a re-mint cannot extend it |
 | `Touch` reaches the driver at most once per interval per sandbox | `TestTouchCoalesces` | built ([[037-lifecycle-enforcement]]) |
 | A running command holds its sandbox active until it ends, in both exec forms and over the exec socket, and stamps nothing after | `TestARunningCommandHoldsItsSandboxActive`, `TestACommandOverTheExecSocketHoldsItsSandboxActive` | built |

@@ -13,7 +13,6 @@ import (
 	"latere.ai/x/cella/controller"
 	"latere.ai/x/cella/internal/config"
 	v1 "latere.ai/x/cella/manifest/v1"
-	driver "latere.ai/x/cella/runtime"
 	"latere.ai/x/cella/runtime/native"
 )
 
@@ -54,13 +53,12 @@ func TestServeRefusesADatabaseItCannotReach(t *testing.T) {
 // internal/store are the real ones; this is the answer the line reads.
 type durableStore struct{ objects map[string]v1.Sandbox }
 
-func (s *durableStore) Load() (map[string]v1.Sandbox, error)                  { return s.objects, nil }
-func (s *durableStore) Save(map[string]v1.Sandbox) error                      { return nil }
-func (s *durableStore) Close() error                                          { return nil }
-func (s *durableStore) Durable() bool                                         { return true }
-func (s *durableStore) Remove(context.Context, string, string) error          { return nil }
-func (s *durableStore) Write(context.Context, v1.Sandbox, string) error       { return nil }
-func (s *durableStore) Rebuild(context.Context, string, []driver.State) error { return nil }
+func (s *durableStore) Load() (map[string]v1.Sandbox, error)            { return s.objects, nil }
+func (s *durableStore) Save(map[string]v1.Sandbox) error                { return nil }
+func (s *durableStore) Close() error                                    { return nil }
+func (s *durableStore) Durable() bool                                   { return true }
+func (s *durableStore) Remove(context.Context, string, string) error    { return nil }
+func (s *durableStore) Write(context.Context, v1.Sandbox, string) error { return nil }
 
 // TestTheStartUpLineReportsRecovery: with a durable store a lost sandbox is
 // recreated and the line says so, with none it is reaped after the grace and

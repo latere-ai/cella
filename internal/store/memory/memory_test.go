@@ -12,7 +12,6 @@ import (
 	"latere.ai/x/cella/internal/store"
 	"latere.ai/x/cella/internal/store/memory"
 	"latere.ai/x/cella/internal/store/storetest"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // TestMemoryStore runs the whole contract of design 010 against the in-process
@@ -107,10 +106,6 @@ func TestMemoryHonorsACancelledContext(t *testing.T) {
 			{"a status", func() error { return tx.Desired().PutStatus(gone, store.KindSandbox, "sbx_a", "", nil, nil) }},
 			{"the last applied state", func() error { _, err := tx.Desired().LastApplied(gone, "sbx_a"); return err }},
 			{"a last applied write", func() error { return tx.Desired().SetLastApplied(gone, "sbx_a", nil) }},
-			{"an observed write", func() error { return tx.Observed().Put(gone, "env_one", driver.State{ID: "sbx_a"}) }},
-			{"an observed read", func() error { _, _, err := tx.Observed().Get(gone, "sbx_a"); return err }},
-			{"an observed list", func() error { _, _, err := tx.Observed().List(gone, store.Filter{}, store.Page{}); return err }},
-			{"a rebuild", func() error { return tx.Observed().Rebuild(gone, "env_one", nil) }},
 			{"a journal append", func() error {
 				_, err := tx.Journal().Append(gone, store.Event{ObjectID: "sbx_a", Type: "sandbox.created"})
 				return err

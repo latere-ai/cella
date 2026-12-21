@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package store is the state of design 010: desired state per object with a
-// version for conditional writes, the observed index a driver's list rebuilds,
-// the journal every mutation appends to, the leases one writer holds, and
-// secret values under envelope encryption. Two adapters implement it, memory
-// and postgres, and one suite runs against both.
+// version for conditional writes, the journal every mutation appends to, the
+// leases one writer holds, and secret values under envelope encryption. Two
+// adapters implement it, memory and postgres, and one suite runs against both.
 //
 // Every call runs inside a transaction: Tx(ctx, fn) is the whole contract, so
 // a write and the journal row that records it commit together or not at all.
@@ -15,8 +14,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	driver "latere.ai/x/cella/runtime"
 )
 
 // Kinds of design 003 the store holds. The kind is a column, so a later kind
@@ -82,7 +79,6 @@ type Store interface {
 // it is the Queued rows of desired state.
 type Tx interface {
 	Desired() Desired
-	Observed() Observed
 	Journal() Journal
 	Values() Values
 	Leases() Leases
@@ -136,8 +132,7 @@ type Object struct {
 	Labels  map[string]string
 	// Data is the resolved object as JSON, without its status.
 	Data []byte
-	// Status is what the controller writes beside the object. Rebuild never
-	// touches it.
+	// Status is what the controller writes beside the object.
 	Status []byte
 	// LastApplied is the desired state the controller last applied, the left
 	// side of design 005's update diff.
@@ -226,20 +221,6 @@ type Desired interface {
 	LastApplied(ctx context.Context, id string) ([]byte, error)
 	// SetLastApplied records the desired state the controller just applied.
 	SetLastApplied(ctx context.Context, id string, data []byte) error
-}
-
-// Observed is the index of what the driver reports. It is a cache: every row
-// is rebuildable from a driver's list, and losing it costs one rebuild.
-type Observed interface {
-	// Put records one state on one environment.
-	Put(ctx context.Context, environment string, s driver.State) error
-	// Get reads one state and the environment it was observed on.
-	Get(ctx context.Context, id string) (driver.State, string, error)
-	// List reads observed states, ordered by id, one page at a time.
-	List(ctx context.Context, f Filter, p Page) ([]driver.State, string, error)
-	// Rebuild replaces the rows of one environment with states and leaves
-	// every other environment's rows, and every desired object, alone.
-	Rebuild(ctx context.Context, environment string, states []driver.State) error
 }
 
 // Event is one journal row: what happened to one object, in the order it

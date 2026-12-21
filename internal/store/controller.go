@@ -14,11 +14,10 @@ import (
 	"latere.ai/x/cella/controller"
 	"latere.ai/x/cella/internal/events"
 	v1 "latere.ai/x/cella/manifest/v1"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // Controlled is the store behind the narrow interfaces the controller declares
-// over it: its desired state, its observed index, its journal and its lease.
+// over it: its desired state, its journal and its lease.
 //
 // The controller imports nothing under internal/, so this is the one place the
 // two vocabularies meet: a v1.Sandbox on one side and a row with a version on
@@ -371,15 +370,6 @@ func (c *Controlled) record(ctx context.Context, mutation string, obj v1.Sandbox
 		return Event{}, err
 	}
 	return journalRow(rec, c.delivery)
-}
-
-// Rebuild replaces the observed rows of one environment with what its driver
-// last listed.
-func (c *Controlled) Rebuild(ctx context.Context, environment string, states []driver.State) error {
-	defer c.observe(OpRebuild, time.Now())
-	return c.write(ctx, func(tx Tx) error {
-		return tx.Observed().Rebuild(ctx, environment, states)
-	})
 }
 
 // Events reads one object's journal, newest first. It is what a test and an

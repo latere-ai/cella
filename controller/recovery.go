@@ -159,8 +159,7 @@ func (c *Controller) recoverLocked(ctx context.Context, obj v1.Sandbox, now time
 			return false, err
 		}
 	}
-	c.attempts[id]++
-	attempt := c.attempts[id]
+	attempt := c.attempts[id] + 1
 	if attempt > c.recoveryAttempts {
 		obj.Status.Phase = PhaseFailed
 		obj.Status.Reason = ReasonRecoveryExhausted
@@ -189,6 +188,9 @@ func (c *Controller) recoverLocked(ctx context.Context, obj v1.Sandbox, now time
 	if err := c.persist(ctx, obj, MutationRecovering); err != nil {
 		return false, err
 	}
+	// The attempt is counted once the store holds it: a store that does not
+	// answer is no failure of the environment, and it uses up none of them.
+	c.attempts[id] = attempt
 	lifecycle, err := c.lifecycleFor(obj)
 	if err != nil {
 		return false, err

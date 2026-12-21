@@ -15,7 +15,6 @@ import (
 
 	"latere.ai/x/cella/internal/store"
 	"latere.ai/x/cella/internal/store/memory"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // TestSuiteHoldsTheMemoryAdapter is the suite against an adapter that is
@@ -173,11 +172,10 @@ func (s *stubStore) Watch(objectID string) *store.Subscription {
 
 type stubTx struct{}
 
-func (stubTx) Desired() store.Desired   { return stubDesired{} }
-func (stubTx) Observed() store.Observed { return stubObserved{} }
-func (stubTx) Journal() store.Journal   { return stubJournal{} }
-func (stubTx) Values() store.Values     { return stubValues{} }
-func (stubTx) Leases() store.Leases     { return stubLeases{} }
+func (stubTx) Desired() store.Desired { return stubDesired{} }
+func (stubTx) Journal() store.Journal { return stubJournal{} }
+func (stubTx) Values() store.Values   { return stubValues{} }
+func (stubTx) Leases() store.Leases   { return stubLeases{} }
 
 func (stubTx) Revocations() store.Revocations { return stubRevocations{} }
 func (stubTx) Keys() store.Keys               { return stubKeys{} }
@@ -219,17 +217,6 @@ func (stubDesired) PutStatus(context.Context, string, string, string, []string, 
 }
 func (stubDesired) LastApplied(context.Context, string) ([]byte, error)  { return []byte(`{}`), nil }
 func (stubDesired) SetLastApplied(context.Context, string, []byte) error { return nil }
-
-type stubObserved struct{}
-
-func (stubObserved) Put(context.Context, string, driver.State) error { return nil }
-func (stubObserved) Get(context.Context, string) (driver.State, string, error) {
-	return driver.State{}, "", nil
-}
-func (stubObserved) List(context.Context, store.Filter, store.Page) ([]driver.State, string, error) {
-	return nil, "", nil
-}
-func (stubObserved) Rebuild(context.Context, string, []driver.State) error { return nil }
 
 type stubJournal struct{}
 

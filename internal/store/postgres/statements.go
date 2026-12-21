@@ -14,13 +14,10 @@ import (
 	"strings"
 	"time"
 
-	v1 "latere.ai/x/cella/manifest/v1"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"latere.ai/x/cella/internal/store"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // querier is what a statement runs on: the pool outside a transaction and the
@@ -41,11 +38,10 @@ type txn struct {
 	appended []store.Event
 }
 
-func (t *txn) Desired() store.Desired   { return desired{t.q, t.env} }
-func (t *txn) Observed() store.Observed { return observed{t.q} }
-func (t *txn) Journal() store.Journal   { return journal{t.q, &t.appended} }
-func (t *txn) Values() store.Values     { return values{t.q, t.env} }
-func (t *txn) Leases() store.Leases     { return leases{t.q, t.store} }
+func (t *txn) Desired() store.Desired { return desired{t.q, t.env} }
+func (t *txn) Journal() store.Journal { return journal{t.q, &t.appended} }
+func (t *txn) Values() store.Values   { return values{t.q, t.env} }
+func (t *txn) Leases() store.Leases   { return leases{t.q, t.store} }
 
 func (t *txn) Revocations() store.Revocations { return revocations{t.q} }
 func (t *txn) Keys() store.Keys               { return keys{t.q} }
@@ -315,130 +311,6 @@ func (x desired) SetLastApplied(ctx context.Context, id string, data []byte) err
 	}
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
-	}
-	return nil
-}
-
-type observed struct{ q querier }
-
-const upsertObserved = `insert into observed (id, environment, owner, phase, labels, state, updated_at)
-	values ($1, $2, $3, $4, $5, $6, now())
-	on conflict (id) do update set environment = excluded.environment, owner = excluded.owner,
-		phase = excluded.phase, labels = excluded.labels, state = excluded.state, updated_at = now()`
-
-func (x observed) Put(ctx context.Context, environment string, s driver.State) error {
-	s = validUTF8State(s)
-	body, err := json.Marshal(s, json.Deterministic(true))
-	if err != nil {
-		return fmt.Errorf("store: encoding the observed state: %w", err)
-	}
-	labels, err := labelsText(s.Labels)
-	if err != nil {
-		return err
-	}
-	if _, err := x.q.Exec(ctx, upsertObserved, s.ID, environment, s.Owner, s.Phase, labels, string(body)); err != nil {
-		return fmt.Errorf("store: writing the observed state: %w", err)
-	}
-	return nil
-}
-
-// validUTF8State replaces bytes that are not valid UTF-8 in the text a driver
-// reports from its substrate. driver.State encodes through its own
-// MarshalJSON, which no call-site option reaches, so the text is cleaned
-// before the encoder sees it.
-func validUTF8State(s driver.State) driver.State {
-	clean := func(v string) string { return strings.ToValidUTF8(v, "\uFFFD") }
-	s.ID, s.Name, s.Owner, s.Phase = clean(s.ID), clean(s.Name), clean(s.Owner), v1.ParseSandboxPhase(clean(string(s.Phase)))
-	s.Reason, s.Isolation, s.MeshID, s.Parent = clean(s.Reason), clean(s.Isolation), clean(s.MeshID), clean(s.Parent)
-	if s.Labels != nil {
-		labels := make(map[string]string, len(s.Labels))
-		for k, v := range s.Labels {
-			labels[clean(k)] = clean(v)
-		}
-		s.Labels = labels
-	}
-	s.Ports = slices.Clone(s.Ports)
-	for i := range s.Ports {
-		s.Ports[i].Name, s.Ports[i].State, s.Ports[i].URL = clean(s.Ports[i].Name), clean(s.Ports[i].State), clean(s.Ports[i].URL)
-	}
-	s.Conditions = slices.Clone(s.Conditions)
-	for i := range s.Conditions {
-		c := &s.Conditions[i]
-		c.Type, c.Status, c.Reason, c.Message = clean(c.Type), clean(c.Status), clean(c.Reason), clean(c.Message)
-	}
-	if s.Resize != nil {
-		r := *s.Resize
-		r.Reason, r.Message = clean(r.Reason), clean(r.Message)
-		s.Resize = &r
-	}
-	if s.Paths != nil {
-		p := *s.Paths
-		p.Home, p.Tmp = clean(p.Home), clean(p.Tmp)
-		s.Paths = &p
-	}
-	return s
-}
-
-func (x observed) Get(ctx context.Context, id string) (driver.State, string, error) {
-	var (
-		environment string
-		body        []byte
-	)
-	err := x.q.QueryRow(ctx, `select environment, state from observed where id = $1`, id).Scan(&environment, &body)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return driver.State{}, "", store.ErrNotFound
-	}
-	if err != nil {
-		return driver.State{}, "", fmt.Errorf("store: reading the observed state: %w", err)
-	}
-	var state driver.State
-	if err := json.Unmarshal(body, &state); err != nil {
-		return driver.State{}, "", fmt.Errorf("store: decoding the observed state: %w", err)
-	}
-	return state, environment, nil
-}
-
-func (x observed) List(ctx context.Context, f store.Filter, p store.Page) ([]driver.State, string, error) {
-	where := []string{`true`}
-	where, args, err := narrow(where, nil, f, p.Cursor)
-	if err != nil {
-		return nil, "", err
-	}
-	args = append(args, p.Size()+1)
-	query := `select state from observed where ` + strings.Join(where, " and ") +
-		` order by id limit $` + strconv.Itoa(len(args))
-	rows, err := x.q.Query(ctx, query, args...)
-	if err != nil {
-		return nil, "", fmt.Errorf("store: listing the observed states: %w", err)
-	}
-	defer rows.Close()
-	var out []driver.State
-	for rows.Next() {
-		var body []byte
-		if err := rows.Scan(&body); err != nil {
-			return nil, "", fmt.Errorf("store: reading an observed state: %w", err)
-		}
-		var state driver.State
-		if err := json.Unmarshal(body, &state); err != nil {
-			return nil, "", fmt.Errorf("store: decoding an observed state: %w", err)
-		}
-		out = append(out, state)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", fmt.Errorf("store: reading the observed states: %w", err)
-	}
-	out, next := store.PageOf(out, p, func(s driver.State) string { return s.ID })
-	return out, next, nil
-}
-
-func (x observed) Rebuild(ctx context.Context, environment string, states []driver.State) error {
-	if _, err := x.q.Exec(ctx, `delete from observed where environment = $1`, environment); err != nil {
-		return fmt.Errorf("store: clearing the environment's observed rows: %w", err)
-	}
-	for _, s := range states {
-		if err := x.Put(ctx, environment, s); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -857,8 +729,8 @@ func (x leases) Release(ctx context.Context, name, holder string) error {
 	return nil
 }
 
-// narrow turns a filter and a page cursor into conditions over the columns
-// both objects and observed carry under the same names.
+// narrow turns a filter and a page cursor into conditions over the columns of
+// the objects table.
 func narrow(where []string, args []any, f store.Filter, cursor string) ([]string, []any, error) {
 	add := func(condition string, value any) {
 		args = append(args, value)

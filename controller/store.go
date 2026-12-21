@@ -15,7 +15,6 @@ import (
 	"syscall"
 
 	v1 "latere.ai/x/cella/manifest/v1"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // Store is the controller's desired-state persistence seam. Save replaces the
@@ -28,8 +27,7 @@ type Store interface {
 }
 
 // Durable is the store of design 010 as the controller reads it: desired state
-// that can outlive the process, the observed index a driver's list rebuilds,
-// and the journal every mutation appends to.
+// that can outlive the process, and the journal every mutation appends to.
 //
 // A Store that is also a Durable takes one conditional write per object rather
 // than the whole snapshot, so a second replica cannot overwrite a row it did
@@ -45,9 +43,6 @@ type Durable interface {
 	Write(ctx context.Context, obj v1.Sandbox, mutation string) error
 	// Remove deletes one object and appends the mutation, in one transaction.
 	Remove(ctx context.Context, id, mutation string) error
-	// Rebuild replaces the observed rows of one environment with what its
-	// driver last listed.
-	Rebuild(ctx context.Context, environment string, states []driver.State) error
 }
 
 // The mutations the controller appends to the journal, one per act it takes

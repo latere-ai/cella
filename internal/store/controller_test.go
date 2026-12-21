@@ -230,28 +230,6 @@ func TestBridgeSavesTheWholeMap(t *testing.T) {
 	}
 }
 
-// TestBridgeRebuilds: the observed index the reaper writes reaches the store's
-// own contract, where the lost rule of design 005 reads it.
-func TestBridgeRebuilds(t *testing.T) {
-	c, s := bound(t)
-	states := []driver.State{{ID: "sbx_a", Owner: "alice", Phase: driver.Pending}}
-	if err := c.Rebuild(t.Context(), "default", states); err != nil {
-		t.Fatalf("rebuilding: %v", err)
-	}
-	if err := s.Tx(t.Context(), func(tx store.Tx) error {
-		got, environment, err := tx.Observed().Get(t.Context(), "sbx_a")
-		if err != nil {
-			return err
-		}
-		if environment != "default" || got.Phase != driver.Pending {
-			t.Errorf("the index holds %+v on %q", got, environment)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("reading the index: %v", err)
-	}
-}
-
 // TestBridgeIsTheLeaseSeam: the controller's lease is the store's, held by one
 // identity per process.
 func TestBridgeIsTheLeaseSeam(t *testing.T) {
@@ -336,9 +314,6 @@ func TestBridgeReportsAStoreFailure(t *testing.T) {
 	}
 	if err := c.Remove(t.Context(), "sbx_a", controller.MutationDeleted); err == nil {
 		t.Error("a remove on a closed store was reported as done")
-	}
-	if err := c.Rebuild(t.Context(), "default", nil); err == nil {
-		t.Error("a rebuild on a closed store was reported as done")
 	}
 	if _, err := c.Load(); err == nil {
 		t.Error("a load from a closed store was reported as done")

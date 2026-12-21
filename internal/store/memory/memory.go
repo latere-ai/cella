@@ -24,7 +24,6 @@ import (
 	"time"
 
 	"latere.ai/x/cella/internal/store"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // ErrClosed is every call after Close.
@@ -118,12 +117,11 @@ func (s *Store) Close() error {
 // data is every map of one store, replaced wholesale when a transaction
 // fails.
 type data struct {
-	objects  map[string]store.Object
-	observed map[string]observedRow
-	events   map[string][]store.Event
-	seq      map[string]int64
-	values   map[string]valueRow
-	leases   map[string]leaseRow
+	objects map[string]store.Object
+	events  map[string][]store.Event
+	seq     map[string]int64
+	values  map[string]valueRow
+	leases  map[string]leaseRow
 	// revoked is the jti of every token revoked before it expired, against
 	// the instant after which the row is no longer worth keeping.
 	revoked map[string]time.Time
@@ -136,11 +134,6 @@ type data struct {
 	// registrations its phase is computed from, keyed environment/worker.
 	operations map[string]store.Operation
 	workers    map[string]store.Worker
-}
-
-type observedRow struct {
-	environment string
-	state       driver.State
 }
 
 type valueRow struct {
@@ -157,15 +150,14 @@ type leaseRow struct {
 
 func newData() *data {
 	return &data{
-		objects:  map[string]store.Object{},
-		observed: map[string]observedRow{},
-		events:   map[string][]store.Event{},
-		seq:      map[string]int64{},
-		values:   map[string]valueRow{},
-		leases:   map[string]leaseRow{},
-		revoked:  map[string]time.Time{},
-		keys:     map[string]store.Key{},
-		used:     map[string]int{},
+		objects: map[string]store.Object{},
+		events:  map[string][]store.Event{},
+		seq:     map[string]int64{},
+		values:  map[string]valueRow{},
+		leases:  map[string]leaseRow{},
+		revoked: map[string]time.Time{},
+		keys:    map[string]store.Key{},
+		used:    map[string]int{},
 
 		operations: map[string]store.Operation{},
 		workers:    map[string]store.Worker{},
@@ -178,9 +170,6 @@ func (d *data) clone() *data {
 	n := newData()
 	for k, v := range d.objects {
 		n.objects[k] = cloneObject(v)
-	}
-	for k, v := range d.observed {
-		n.observed[k] = observedRow{environment: v.environment, state: cloneState(v.state)}
 	}
 	for k, v := range d.events {
 		events := make([]store.Event, len(v))
@@ -214,15 +203,6 @@ func cloneObject(o store.Object) store.Object {
 	return o
 }
 
-func cloneState(s driver.State) driver.State {
-	s.Labels = maps.Clone(s.Labels)
-	if s.ExitCode != nil {
-		code := *s.ExitCode
-		s.ExitCode = &code
-	}
-	return s
-}
-
 // txn is the transaction handed to fn. It assumes the store's mutex is held
 // for its whole life, which is why the store has no accessor outside Tx: a
 // second lock from inside fn would deadlock.
@@ -235,11 +215,10 @@ type txn struct {
 	appended []store.Event
 }
 
-func (t *txn) Desired() store.Desired   { return desired{t.d} }
-func (t *txn) Observed() store.Observed { return observed{t.d} }
-func (t *txn) Journal() store.Journal   { return journal{t.d, t.journalCap, &t.appended} }
-func (t *txn) Values() store.Values     { return values{t.d, t.env} }
-func (t *txn) Leases() store.Leases     { return leases{t.d} }
+func (t *txn) Desired() store.Desired { return desired{t.d} }
+func (t *txn) Journal() store.Journal { return journal{t.d, t.journalCap, &t.appended} }
+func (t *txn) Values() store.Values   { return values{t.d, t.env} }
+func (t *txn) Leases() store.Leases   { return leases{t.d} }
 
 func (t *txn) Revocations() store.Revocations { return revocations{t.d} }
 func (t *txn) Keys() store.Keys               { return keys{t.d} }
@@ -412,61 +391,6 @@ func (x desired) SetLastApplied(ctx context.Context, id string, data []byte) err
 	row.LastApplied = slices.Clone(data)
 	row.UpdatedAt = time.Now().UTC()
 	x.d.objects[id] = row
-	return nil
-}
-
-type observed struct{ d *data }
-
-func (x observed) Put(ctx context.Context, environment string, s driver.State) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	x.d.observed[s.ID] = observedRow{environment: environment, state: cloneState(s)}
-	return nil
-}
-
-func (x observed) Get(ctx context.Context, id string) (driver.State, string, error) {
-	if err := ctx.Err(); err != nil {
-		return driver.State{}, "", err
-	}
-	row, held := x.d.observed[id]
-	if !held {
-		return driver.State{}, "", store.ErrNotFound
-	}
-	return cloneState(row.state), row.environment, nil
-}
-
-func (x observed) List(ctx context.Context, f store.Filter, p store.Page) ([]driver.State, string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, "", err
-	}
-	var rows []driver.State
-	for id, row := range x.d.observed {
-		if id <= p.Cursor {
-			continue
-		}
-		if !matches(f, row.state.Owner, string(row.state.Phase), row.environment, id, row.state.Labels) {
-			continue
-		}
-		rows = append(rows, cloneState(row.state))
-	}
-	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
-	rows, next := store.PageOf(rows, p, func(s driver.State) string { return s.ID })
-	return rows, next, nil
-}
-
-func (x observed) Rebuild(ctx context.Context, environment string, states []driver.State) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	for id, row := range x.d.observed {
-		if row.environment == environment {
-			delete(x.d.observed, id)
-		}
-	}
-	for _, s := range states {
-		x.d.observed[s.ID] = observedRow{environment: environment, state: cloneState(s)}
-	}
 	return nil
 }
 

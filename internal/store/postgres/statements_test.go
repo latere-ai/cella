@@ -11,7 +11,6 @@ import (
 
 	"latere.ai/x/cella/internal/store"
 	"latere.ai/x/cella/internal/store/storetest"
-	driver "latere.ai/x/cella/runtime"
 )
 
 // TestStatementsReportFailures drives every statement against a caller whose
@@ -46,10 +45,6 @@ func TestStatementsReportFailures(t *testing.T) {
 			{"a status", func() error { return tx.Desired().PutStatus(gone, store.KindSandbox, "sbx_a", "", nil, []byte(`{}`)) }},
 			{"the last applied state", func() error { _, err := tx.Desired().LastApplied(gone, "sbx_a"); return err }},
 			{"a last applied write", func() error { return tx.Desired().SetLastApplied(gone, "sbx_a", []byte(`{}`)) }},
-			{"an observed write", func() error { return tx.Observed().Put(gone, "env_one", driver.State{ID: "sbx_a"}) }},
-			{"an observed read", func() error { _, _, err := tx.Observed().Get(gone, "sbx_a"); return err }},
-			{"an observed list", func() error { _, _, err := tx.Observed().List(gone, store.Filter{}, store.Page{}); return err }},
-			{"a rebuild", func() error { return tx.Observed().Rebuild(gone, "env_one", nil) }},
 			{"a journal append", func() error {
 				_, err := tx.Journal().Append(gone, store.Event{ObjectID: "sbx_a", Type: "sandbox.created"})
 				return err
@@ -100,33 +95,6 @@ func TestStatementsReportFailures(t *testing.T) {
 
 // errRollback ends the transaction above without committing it.
 var errRollback = errors.New("the case is done")
-
-// TestObservedStateThatIsNotJSON: a row nothing this binary wrote is a read
-// failure and not a zero state, because a zero state would be a sandbox the
-// lost rule reports as missing.
-func TestObservedStateThatIsNotJSON(t *testing.T) {
-	admin := server(t)
-	dsn := database(t, admin)
-	s := open(t, dsn, storetest.Key, time.Hour)
-	if err := s.Tx(t.Context(), func(tx store.Tx) error {
-		return tx.Observed().Put(t.Context(), "env_one", driver.State{ID: "sbx_a", Phase: driver.Running})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	execute(t, dsn, `update observed set state = '"not a state"'::jsonb where id = 'sbx_a'`)
-	if err := s.Tx(t.Context(), func(tx store.Tx) error {
-		_, _, err := tx.Observed().Get(t.Context(), "sbx_a")
-		return err
-	}); err == nil {
-		t.Error("a row that is not a state was read as one")
-	}
-	if err := s.Tx(t.Context(), func(tx store.Tx) error {
-		_, _, err := tx.Observed().List(t.Context(), store.Filter{}, store.Page{})
-		return err
-	}); err == nil {
-		t.Error("a list read a row that is not a state")
-	}
-}
 
 // TestJournalCursorIsASequence: a cursor a caller made up is refused rather
 // than read as the beginning of the journal.

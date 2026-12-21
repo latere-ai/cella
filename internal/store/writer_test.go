@@ -45,7 +45,6 @@ func TestTheFenceRefusesAWriterThatLostItsLease(t *testing.T) {
 			return old.Write(t.Context(), sandbox("sbx_a", "work", driver.Running), controller.MutationStarted)
 		},
 		"a removal": func() error { return old.Remove(t.Context(), "sbx_a", controller.MutationDeleted) },
-		"a rebuild": func() error { return old.Rebuild(t.Context(), "default", nil) },
 		"a secret's last use": func() error {
 			used := secret("sec_a", "github")
 			used.Status.LastUsedAt = time.Now().UTC()
