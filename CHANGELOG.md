@@ -73,6 +73,9 @@ refused before it is pushed.
   entries before it are read comes after them.
 - **A device follows the last policy it was given.** A change made while
   the computer starts serving again after another one is served as well.
+- **A device keeps its sessions when its key is replaced.** Once the
+  control plane has refused a key and another is in use, the expiry of the
+  first one restarts nothing.
 
 ## v0.26.1 - 2026-12-12
 

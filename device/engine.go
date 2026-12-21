@@ -144,6 +144,8 @@ type Engine struct {
 	streaming bool
 	upgrade   string
 	cancel    context.CancelCauseFunc
+	// expiry ends the driver's run as the key it serves with expires.
+	expiry *time.Timer
 	// reloads counts the policies Reload took, by which a run sees that the
 	// one its driver was built from is no longer the last.
 	reloads int
@@ -658,11 +660,10 @@ func (e *Engine) serveOnce(ctx context.Context) (bool, error) {
 		return true, nil
 	}
 	e.driver, e.host, e.cancel = d, host, cancel
-	key := e.key
+	e.expiry = time.AfterFunc(e.key.ExpiresAt.Sub(e.cfg.Now()), func() { cancel(errKeyExpired) })
 	e.mu.Unlock()
+	defer e.expiry.Stop()
 	e.setState(StateStarting, "")
-	expiry := time.AfterFunc(key.ExpiresAt.Sub(e.cfg.Now()), func() { cancel(errKeyExpired) })
-	defer expiry.Stop()
 	// The worker's own log lines are not the person's: what they read is
 	// the engine's events, which State and Record feed.
 	err = worker.Run(runCtx, worker.Options{
@@ -1032,6 +1033,7 @@ func (e *Engine) unauthorized() {
 			}
 			e.mu.Lock()
 			e.key = k
+			e.expiry.Reset(k.ExpiresAt.Sub(e.cfg.Now()))
 			e.mu.Unlock()
 		}
 	}()

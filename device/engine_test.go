@@ -428,6 +428,45 @@ func TestRefusedKeyOfALiveDeviceIsReplaced(t *testing.T) {
 	}
 }
 
+// TestAReplacedKeyServesUntilItsOwnExpiry: once a refused key is replaced,
+// the expiry of the one before it ends nothing.
+func TestAReplacedKeyServesUntilItsOwnExpiry(t *testing.T) {
+	sandboxRuntime(t)
+	paths := testPaths(t)
+	keys := OpenKeys(paths.KeyFile())
+	connected(t, paths, keys)
+	p := newStubPlane(t)
+	p.mu.Lock()
+	p.register = func(w http.ResponseWriter, bearer string) bool {
+		if bearer != "key-1" {
+			return false
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		return true
+	}
+	p.mu.Unlock()
+	const left = 3 * time.Second
+	var built atomic.Int32
+	account := &fakeAccount{exists: true}
+	now := time.Now()
+	if err := keys.Put(Key{Environment: testEnv, Token: "key-1", JTI: "jti-1", MintedAt: now, ExpiresAt: now.Add(left)}); err != nil {
+		t.Fatal(err)
+	}
+	running(t, testEngine(Config{Paths: paths, URL: p.url, Keys: keys, Account: account, Version: "test",
+		NewDriver: func(o local.Options) (runtime.Driver, error) {
+			built.Add(1)
+			return local.New(o)
+		}}))
+	p.waitConnected(t)
+	time.Sleep(time.Until(now.Add(left + time.Second)))
+	if got := built.Load(); got != 1 {
+		t.Errorf("the engine started its worker %d times, want once", got)
+	}
+	if got := p.bearersNow(); got[len(got)-1] != "key-2" {
+		t.Errorf("the worker registered with %v, want the replacement last", got)
+	}
+}
+
 // TestReloadWhileTheDriverIsBuilt: a policy read again while the engine
 // builds the driver of the one before it is the one served.
 func TestReloadWhileTheDriverIsBuilt(t *testing.T) {
