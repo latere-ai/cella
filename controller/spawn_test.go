@@ -536,6 +536,26 @@ func TestAParentWithAChildIsStillUpdated(t *testing.T) {
 	}
 }
 
+// TestADeletedParentHasNoNewChild: a spawn decided while its parent was being
+// deleted makes nothing.
+func TestADeletedParentHasNoNewChild(t *testing.T) {
+	c, _ := spawning(t)
+	ctx := t.Context()
+	parent, err := realized(ctx, c, root("planner", 2, 1), "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Act(ctx, parent.Status.ID, "delete"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.Spawn(ctx, child("orphan", 0, 0), parent, 0); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a spawn under a deleted parent answered %v, want not found", err)
+	}
+	if left := c.List(); len(left) != 0 {
+		t.Errorf("%d sandboxes are left after the tree was deleted", len(left))
+	}
+}
+
 // refusingCreate is a driver whose Create can be made to refuse, so the undo
 // of design 005's create order is reachable.
 type refusingCreate struct {

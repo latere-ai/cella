@@ -6,6 +6,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 
@@ -70,7 +71,14 @@ func (c *Controller) Spawn(ctx context.Context, obj v1.Sandbox, parent v1.Sandbo
 	if c.spawner == nil {
 		return obj, errors.New("this control plane counts no spawn budget, so a sandbox creates no child")
 	}
-	return c.create(ctx, obj, parent.Status.Owner, max, &parent)
+	// The caller read the parent before the manifest was resolved and the
+	// create decided. One deleted since has no tree left to cascade over, so a
+	// child made under it would outlive it.
+	held, ok := c.objects[parent.Status.ID]
+	if !ok || held.Status.Phase == PhaseDeleting {
+		return obj, fmt.Errorf("%w: the parent %s was deleted", ErrNotFound, parent.Status.ID)
+	}
+	return c.create(ctx, obj, held.Status.Owner, max, &held)
 }
 
 // spawnStatus is the tree position and budget the controller writes on a new
