@@ -384,3 +384,44 @@ func TestProgramsAgainstAFilesystem(t *testing.T) {
 		}
 	})
 }
+
+// TestAListingLeavesOutAnEntryThatIsGone: a file removed between its name
+// being read and its record is left out of the listing, and an entry that is
+// there and cannot be read fails it. The stat of the test stands in for the
+// file going away at that moment.
+func TestAListingLeavesOutAnEntryThatIsGone(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	const stat = `#!/bin/sh
+for name; do :; done
+case "$name" in
+  going) rm -f -- "$name"; exit 1 ;;
+  unreadable) exit 1 ;;
+esac
+echo '644|regular file|1|1700000000'
+`
+	if err = os.WriteFile(filepath.Join(bin, "stat"), []byte(stat), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	put := func(name string) {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"first", "going", "last"} {
+		put(name)
+	}
+	out, code := shell(t, ReadDir(root, root), "")
+	entries, err := Parse(out, root)
+	if code != 0 || err != nil || len(entries) != 2 || entries[0].Name != "first" || entries[1].Name != "last" {
+		t.Errorf("the listing exited %d with %+v, %v; want first and last", code, entries, err)
+	}
+	put("unreadable")
+	if _, code = shell(t, ReadDir(root, root), ""); code != ExitAbsent {
+		t.Errorf("a listing with an entry it cannot read exited %d, want %d", code, ExitAbsent)
+	}
+}

@@ -65,7 +65,7 @@ const Shell = "/bin/sh"
 const preamble = `stat_record() {
   name="$1"
   shift
-  metadata=$(stat -c '%a|%F|%s|%Y' "$@" -- "$name") || exit 11
+  metadata=$(stat -c '%a|%F|%s|%Y' "$@" -- "$name") || return 11
   printf '%s|%s\000' "$metadata" "$name"
 }
 contain() {
@@ -88,7 +88,8 @@ root=$(realpath "$1") || exit 10
 `
 
 // The programs. Each reads the workspace root as $1 and its own arguments
-// after it.
+// after it. A listing leaves out an entry that is gone by the time it is
+// read, which a file of a running build often is.
 const (
 	statProgram = preamble + `contain "$root" "$2" 1
 [ -e "$2" ] || exit 11
@@ -100,7 +101,7 @@ stat_record "$2" -L`
 cd "$2" || exit 11
 for f in * .[!.]* ..?*; do
   [ -e "$f" ] || [ -L "$f" ] || continue
-  stat_record "$f"
+  if ! stat_record "$f" && { [ -e "$f" ] || [ -L "$f" ]; }; then exit 11; fi
 done`
 
 	catProgram = preamble + `contain "$root" "$2" 1

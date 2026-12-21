@@ -27,6 +27,9 @@ refused before it is pushed.
 - **A file written into a container whose disk is full fails and leaves the
   previous file whole**, on Kubernetes and podman. The write was reported
   as done and the file held only the part that fit.
+- **A folder in a container lists while its files come and go.** A file
+  deleted during the listing is left out; it used to fail the whole
+  listing as not found.
 
 ## v0.26.1 - 2026-12-12
 
