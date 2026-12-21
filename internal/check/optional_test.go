@@ -49,16 +49,25 @@ func TestEveryOptionalLineNamesItsVariableWhenUnset(t *testing.T) {
 	}
 }
 
-// TestAdmissionSaysWhichReleaseReachesIt: the variable is set on a hosted
-// deployment ahead of the client, and a line that claimed to have probed an
-// endpoint this binary never dials would be a false answer.
-func TestAdmissionSaysWhichReleaseReachesIt(t *testing.T) {
-	got := admission(getenv(map[string]string{"CELLA_ADMISSION_URL": "https://admission.example.com/admit"}))
+// TestAConfiguredAdmissionEndpointIsNamedAndNotProbed: cellad depends on the
+// endpoint for every create, so the line names it and says that this command
+// did not ask it.
+func TestAConfiguredAdmissionEndpointIsNamedAndNotProbed(t *testing.T) {
+	const url = "https://admission.example.com/admit"
+	got := admission(getenv(map[string]string{"CELLA_ADMISSION_URL": url}))
 	if got.State != Skipped {
 		t.Fatalf("admission = %s, want skip", got.State)
 	}
-	if !strings.Contains(got.Detail, "007") {
-		t.Errorf("the line does not say which spec's client reaches it: %q", got.Detail)
+	if !strings.Contains(got.Detail, url) || !strings.Contains(got.Detail, "not probed") {
+		t.Errorf("the line is %q; an operator needs the endpoint and that it was not asked", got.Detail)
+	}
+}
+
+// TestWithNoDatabaseTheStoreLineSaysWhereStateIs: state outlives a restart
+// without a database, in the directory the line names.
+func TestWithNoDatabaseTheStoreLineSaysWhereStateIs(t *testing.T) {
+	if got := store(t.Context(), config.Config{}); !strings.Contains(got.Detail, "CELLA_DATA_DIR") {
+		t.Errorf("the line is %q and does not name where the state is", got.Detail)
 	}
 }
 

@@ -197,5 +197,7 @@ first.
 | The internal listener, `CELLA_INTERNAL_ADDR` | it serves the probes and `/metrics`, and nothing protects it but not routing to it. Do not publish its port |
 | TLS in front of the public listener | `cellad` serves plain HTTP. Terminate TLS at your ingress and set `CELLA_PUBLIC_URL` to an `https` origin |
 
-Run `cellad check` after any change to the authorizer, admission or
-sink endpoint ([Check the installation](install.md#check-the-installation)).
+Run `cellad check` after any change to the authorizer or sink endpoint
+([Check the installation](install.md#check-the-installation)), and create a
+sandbox after a change to the admission endpoint, which the check does not
+ask.

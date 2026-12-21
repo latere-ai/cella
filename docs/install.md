@@ -251,7 +251,8 @@ Each line is a requirement:
 | `authorizer` | the authorization endpoint did not answer, or it allowed the reserved probe, which is an endpoint that is not reading the request |
 | `backend` | the cluster did not answer, or the ServiceAccount lacks one of the accesses the driver uses, which the line names |
 | `data directory` | `CELLA_DATA_DIR` is not writable, so readiness fails from the first request |
-| `admission`, `sink`, `store`, `gateway` | each is reported as not configured when its variable is unset, and answered for when it is set |
+| `sink`, `store`, `gateway` | each is reported as not configured when its variable is unset, and answered for when it is set |
+| `admission` | never fails: it names the endpoint that is configured and does not ask it, so create a sandbox to test it |
 | `gateway`, set | the gateway's name does not resolve, or `cellad` found no public roots to give the sandboxes behind it, in which case `cellad serve` refuses to start as well; the line names `SSL_CERT_FILE` and the files it read |
 
 ## Serving behind a shared origin

@@ -30,17 +30,16 @@ func notConfigured(variable string) string {
 	return variable + " is unset; this installation configures no such dependency"
 }
 
-// admission is the webhook of spec 007. The client is slice 047's and is not
-// in this binary: internal/config reads no admission variable, so a check
-// that probed the endpoint would report on a call cellad never makes. The
-// line says which release reaches it rather than inventing a probe.
+// admission is the webhook of spec 007. Its request carries a manifest to
+// decide, and no manifest is one every endpoint refuses, so the line says that
+// an endpoint is configured and not that it answered.
 func admission(getenv config.Getenv) Line {
 	url := strings.TrimSpace(getenv("CELLA_ADMISSION_URL"))
 	if url == "" {
 		return Line{Name: "admission", State: Skipped, Detail: notConfigured("CELLA_ADMISSION_URL")}
 	}
 	return Line{Name: "admission", State: Skipped,
-		Detail: "CELLA_ADMISSION_URL is set and this binary dials no admission endpoint; the client lands with the admission slice of spec 007"}
+		Detail: "CELLA_ADMISSION_URL is set to " + url + " and is not probed here; cellad asks it before it creates or updates a sandbox, and refuses the request when it does not answer"}
 }
 
 // probeBody is what the sink's line posts: a body that is deliberately not
@@ -95,7 +94,7 @@ func sink(ctx context.Context, cfg config.Config, client *http.Client, now func(
 func store(ctx context.Context, cfg config.Config) Line {
 	if cfg.DBURL == "" {
 		return Line{Name: "store", State: Skipped,
-			Detail: notConfigured("CELLA_DB_URL") + "; every state is in memory and recovery is off"}
+			Detail: notConfigured("CELLA_DB_URL") + "; state is a snapshot under CELLA_DATA_DIR and recovery is off"}
 	}
 	highest, err := migrations.Highest()
 	if err != nil {

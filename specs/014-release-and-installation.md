@@ -220,8 +220,9 @@ the Role carry those verbs too. The
 authorizer probe holds even under the built-in owner policy, which denies
 the probe too ([[006-identity]]). Each optional dependency is checked
 only when its configuration is set and reported as not configured
-otherwise: admission answers a probe when `CELLA_ADMISSION_URL` is set,
-the sink when `CELLA_EVENTS_URL` is set, and Postgres is reachable and at
+otherwise: admission is named and not probed when `CELLA_ADMISSION_URL`
+is set, since no manifest is one every endpoint refuses, the sink answers
+a probe when `CELLA_EVENTS_URL` is set, and Postgres is reachable and at
 the binary's schema when `CELLA_DB_URL` is set. Exit 1 on any failure.
 The install document ends with it.
 
