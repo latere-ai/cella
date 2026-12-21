@@ -307,6 +307,50 @@ func TestARefusedWriteEndsTheLine(t *testing.T) {
 	}
 }
 
+// TestGrepFindsWholeWords: a word is a match with no letter, digit or
+// underscore on either side of it, whatever characters it begins and ends
+// with, and a shorter or a later match on the line is one as well. The
+// answers are GNU grep's.
+func TestGrepFindsWholeWords(t *testing.T) {
+	for _, tc := range []struct{ line, command, want string }{
+		{"call main() now", "grep -ow 'main()'", "main()\n"},
+		{"main()x main()", "grep -ow 'main()'", "main()\n"},
+		{"use --force here", "grep -ow -e --force", "--force\n"},
+		{"x--force here", "grep -w -e --force", ""},
+		{"an an and an", "grep -ow an", "an\nan\nan\n"},
+		{"foobar foo", "grep -ow foo", "foo\n"},
+		{"foobar foo", "grep -ow 'foo[a-z]*'", "foobar\nfoo\n"},
+		{"foobar", "grep -w foo", ""},
+		{"ab abc", "grep -owE 'ab|abc|b'", "ab\nabc\n"},
+		{"a-b-c", "grep -owE 'a|a-b|b-c'", "a-b\n"},
+		{"-a-b-c", "grep -owE -e '-a|a-b-c'", "-a\n"},
+		{"aa-aaa", "grep -owE 'a+-|a+'", "aa\naaa\n"},
+		{"foo.bar", "grep -oiw 'FOO.'", ""},
+		{"\u00fcber b", "grep -w ber", ""},
+		{"\u00fcber b", "grep -ow b", "b\n"},
+		{"foo foo", "grep -ow '^foo'", "foo\n"},
+		{"foo foo", "grep -ow 'foo$'", "foo\n"},
+		{"foo", "grep -w '^foo$'", "foo\n"},
+		{"foo", "grep -w 'foo[^a]'", ""},
+		{"foo", "grep -wx foo", "foo\n"},
+		{"x", "grep -w ''", ""},
+		{"a  b", "grep -w ''", "a  b\n"},
+		{"a_b a b", "grep -cw a", "1\n"},
+		{"foo", "grep -wv foo", ""},
+	} {
+		m := newMemFS(false)
+		m.put("/memory/user/f", tc.line+"\n", day)
+		res := run(t, m, Request{Command: tc.command + " /memory/user/f", Dir: "/memory/user"})
+		code := 0
+		if tc.want == "" {
+			code = 1
+		}
+		if string(res.Output) != tc.want || res.ExitCode != code {
+			t.Errorf("%s of %q answered %q, exit %d, want %q, exit %d", tc.command, tc.line, res.Output, res.ExitCode, tc.want, code)
+		}
+	}
+}
+
 // TestMoveKeepsWhatIsThere: mv -n leaves an existing file as it is, and a
 // directory does not replace one that holds something, within a mount and
 // from one to another; an empty directory is replaced.

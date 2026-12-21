@@ -64,6 +64,8 @@ refused before it is pushed.
   with an escaped slash, such as a GitLab project's, reaches the upstream.
 - **A connection through the gateway stays open for the answer** after the
   client has finished sending, for as long as bytes keep coming.
+- **`grep -w` finds a word that begins or ends with a symbol**, such as
+  `main()` or `--force`, in lines Cella runs without a sandbox.
 
 ## v0.26.1 - 2026-12-12
 

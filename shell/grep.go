@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -169,8 +170,15 @@ func (g *grepInv) paths() []int {
 
 func (g *grepInv) cwd() bool { return g.recursive && len(g.operands) == 0 }
 
+// words reports whether a match has to stand as a word.
+func (g *grepInv) words() bool { return g.word && !g.whole }
+
+// notWord is a character no word holds.
+const notWord = `[^\pL\pN_]`
+
 // regexp is the patterns as one Go expression, matched leftmost longest as
-// POSIX matches.
+// POSIX matches. For -w it takes in the character on either side of a match,
+// which is its first group, and is read over a line between two newlines.
 func (g *grepInv) regexp() (*regexp.Regexp, error) {
 	alts := make([]string, 0, len(g.patterns))
 	for _, p := range g.patterns {
@@ -183,15 +191,15 @@ func (g *grepInv) regexp() (*regexp.Regexp, error) {
 		default:
 			e = fromBRE(p)
 		}
-		switch {
-		case g.whole:
+		if g.whole {
 			e = "^(?:" + e + ")$"
-		case g.word:
-			e = `\b(?:` + e + `)\b`
 		}
 		alts = append(alts, e)
 	}
 	expr := strings.Join(alts, "|")
+	if g.words() {
+		expr = "(?m)" + notWord + "(" + expr + ")" + notWord
+	}
 	if g.ignoreCase {
 		expr = "(?i)" + expr
 	}
@@ -439,6 +447,33 @@ func (r *grepRun) walk(abs, label string) {
 	}
 }
 
+// subject is a line as the expression reads it.
+func (r *grepRun) subject(line []byte) []byte {
+	if !r.g.words() {
+		return line
+	}
+	return slices.Concat([]byte{'\n'}, line, []byte{'\n'})
+}
+
+// matches is every part of a line the patterns match.
+func (r *grepRun) matches(line []byte) [][]byte {
+	text := r.subject(line)
+	if !r.g.words() {
+		return r.re.FindAll(text, -1)
+	}
+	var out [][]byte
+	for {
+		m := r.re.FindSubmatchIndex(text)
+		if m == nil {
+			return out
+		}
+		out = append(out, text[m[2]:m[3]])
+		// The next match starts at this one's end or after it, or after it
+		// for an empty one, and the character before it is read again.
+		text = text[max(m[3]-1, m[2]):]
+	}
+}
+
 // file searches one file's content.
 func (r *grepRun) file(name string, data []byte) {
 	g := r.g
@@ -475,7 +510,7 @@ func (r *grepRun) file(name string, data []byte) {
 			}
 			break
 		}
-		hit := r.re.Match(line) != g.invert
+		hit := r.re.Match(r.subject(line)) != g.invert
 		if !hit {
 			if pendingAfter > 0 && !quietOut && !g.only {
 				prefix(i+1, '-')
@@ -506,7 +541,7 @@ func (r *grepRun) file(name string, data []byte) {
 		}
 		if g.only {
 			if !g.invert {
-				for _, m := range r.re.FindAll(line, -1) {
+				for _, m := range r.matches(line) {
 					if len(m) == 0 {
 						continue
 					}
