@@ -783,3 +783,41 @@ func TestAMapIsRebuiltFromASandboxWithNoBoundaryYet(t *testing.T) {
 		t.Fatalf("the rebuild produced %+v", got)
 	}
 }
+
+// brokenSecrets is a store that refuses to delete a secret while broken.
+type brokenSecrets struct {
+	*fileStore
+	broken bool
+}
+
+func (s *brokenSecrets) RemoveSecret(ctx context.Context, id, mutation string) error {
+	if s.broken {
+		return errors.New("the store is away")
+	}
+	return s.fileStore.RemoveSecret(ctx, id, mutation)
+}
+
+// TestADeleteTheStoreRefusedKeepsTheSecret: a delete that failed answers the
+// failure and leaves the secret where a retry finds it.
+func TestADeleteTheStoreRefusedKeepsTheSecret(t *testing.T) {
+	files, err := OpenSealedFileStore(t.TempDir(), newSealer(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &brokenSecrets{fileStore: files.(*fileStore), broken: true}
+	c := openController(t, Options{Store: st, Driver: &gatewayDriver{modes: []v1.EgressMode{v1.EgressAllowlist}}, Egress: &gateway{}})
+	made, err := c.CreateSecret(t.Context(), aSecret("github", "api.github.com", "canary"), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.DeleteSecret(t.Context(), made.Status.ID); err == nil {
+		t.Fatal("a delete the store refused was answered as done")
+	}
+	st.broken = false
+	if _, err = c.DeleteSecret(t.Context(), made.Status.ID); err != nil {
+		t.Errorf("the retry answered %v", err)
+	}
+	if left, err := st.LoadSecrets(); err != nil || len(left) != 0 {
+		t.Errorf("the store holds %d secrets after the retry: %v", len(left), err)
+	}
+}

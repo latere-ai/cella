@@ -149,12 +149,10 @@ func (c *Controller) deleteSecret(ctx context.Context, id string, at func(held v
 	if !at(held) {
 		return v1.Secret{}, ErrPreconditionFailed
 	}
-	previous := c.secretObjects
-	delete(c.secretObjects, id)
 	if err := c.secrets.RemoveSecret(ctx, id, MutationSecretDeleted); err != nil {
-		c.secretObjects = previous
 		return v1.Secret{}, err
 	}
+	delete(c.secretObjects, id)
 	if c.durable == nil {
 		c.emitSecret(ctx, MutationSecretDeleted, held)
 	}
