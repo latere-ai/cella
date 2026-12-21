@@ -201,7 +201,7 @@ func (d *Driver) Screen(ctx context.Context, id string, fps int, format string) 
 				"sandbox", id, "error", err)
 		}
 	}
-	return display.Frames(ctx, display.Stream(e), format, end), nil
+	return display.Frames(ctx, display.Stream(ctx, e), format, end), nil
 }
 
 // Input runs one batch against the desktop, validated whole against this

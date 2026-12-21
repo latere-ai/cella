@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -122,12 +123,25 @@ func NewSession() string { return strings.ToLower(rand.Text()[:16]) }
 // answers.
 type Session interface {
 	Stdout() io.Reader
+	Stderr() io.Reader
 	Close() error
 }
 
 // Stream reads a screen session's frames: the command's standard output, and
-// Close ending the session.
-func Stream(s Session) io.ReadCloser { return &stream{session: s} }
+// Close ending the session. The session's streams share one connection, so
+// its standard error is read beside the frames for as long as it runs, and
+// the first of it is logged.
+func Stream(ctx context.Context, s Session) io.ReadCloser {
+	go func() {
+		said := make([]byte, 512)
+		if n, _ := io.ReadAtLeast(s.Stderr(), said, 1); n > 0 {
+			slog.WarnContext(ctx, "the screen capture wrote to standard error",
+				"said", strings.TrimSpace(string(said[:n])))
+		}
+		_, _ = io.Copy(io.Discard, s.Stderr())
+	}()
+	return &stream{session: s}
+}
 
 type stream struct{ session Session }
 

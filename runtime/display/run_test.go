@@ -230,3 +230,36 @@ func TestFramesEndsWithTheContext(t *testing.T) {
 	for range frames { //nolint:revive // draining what the channel still holds
 	}
 }
+
+// screenSession is a session whose two streams are pipes, so a write to one
+// waits for its reader as a connection both share does.
+type screenSession struct{ stdout, stderr *io.PipeReader }
+
+func (s *screenSession) Stdout() io.Reader { return s.stdout }
+func (s *screenSession) Stderr() io.Reader { return s.stderr }
+func (s *screenSession) Close() error      { return errors.Join(s.stdout.Close(), s.stderr.Close()) }
+
+// TestStreamReadsPastStandardError: what a capture writes to standard error
+// holds up no frame, however much it is.
+func TestStreamReadsPastStandardError(t *testing.T) {
+	t.Parallel()
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	frames := display.Frames(t.Context(), display.Stream(t.Context(), &screenSession{stdout: outR, stderr: errR}), display.FormatPNG, nil)
+	go func() {
+		for range 3 {
+			_, _ = io.WriteString(errW, strings.Repeat("convert: warning\n", 100))
+		}
+		_, _ = io.WriteString(outW, "00000003one")
+		_ = errW.Close()
+		_ = outW.Close()
+	}()
+	select {
+	case frame := <-frames:
+		if string(frame.Data) != "one" {
+			t.Fatalf("the frame is %q", frame.Data)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a line on standard error stopped the stream")
+	}
+}

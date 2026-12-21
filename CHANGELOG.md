@@ -30,6 +30,8 @@ refused before it is pushed.
 - **A folder in a container lists while its files come and go.** A file
   deleted during the listing is left out; it used to fail the whole
   listing as not found.
+- **The screen stream goes on when the capture prints a warning.** The
+  picture used to stop, with no error.
 
 ## v0.26.1 - 2026-12-12
 
