@@ -146,14 +146,18 @@ func (c *invocation) drive(session *cellaclient.Session, sendStdin, terminal boo
 	if sendStdin && c.Stdin != nil {
 		go func() { _, _ = io.Copy(session, c.Stdin) }()
 	}
-	_, copyErr := io.Copy(c.Stdout, session)
+	// The copy ends with the session's own failure, or with the caller's
+	// output refusing a write. Nothing takes the rest of the output then, so
+	// the session is closed rather than waited for.
+	if _, err := io.Copy(c.Stdout, session); err != nil {
+		_ = session.Close()
+		c.started = session.Started()
+		return err
+	}
 	code, err := session.Wait()
 	c.started = session.Started()
 	if err != nil {
 		return err
-	}
-	if copyErr != nil {
-		return copyErr
 	}
 	if c.json {
 		if err = writeValue(c.Stdout, map[string]int{"exitCode": code}); err != nil {

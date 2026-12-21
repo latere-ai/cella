@@ -433,3 +433,29 @@ func TestASessionEndedWithoutAnExitFrameFails(t *testing.T) {
 		t.Error("a session that wrote a byte reports that it never started")
 	}
 }
+
+// TestCloseWithOutputNobodyReadEndsTheSession: a caller that leaves early
+// closes the session without reading what it had still to say.
+func TestCloseWithOutputNobodyReadEndsTheSession(t *testing.T) {
+	f := newSocketFixture(t, func(f *socketFixture, conn *websocket.Conn) {
+		_ = conn.WriteMessage(websocket.BinaryMessage, []byte("output nobody reads"))
+		f.readClient(conn)
+	})
+	s, err := f.client().ExecSession(t.Context(), "work", client.ExecRequest{Command: []string{"yes"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for !s.Started() {
+		time.Sleep(time.Millisecond)
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Close() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close still waits for the output to be read")
+	}
+}

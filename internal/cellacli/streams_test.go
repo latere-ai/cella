@@ -4,6 +4,7 @@
 package cellacli_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
@@ -332,6 +333,37 @@ func TestASessionThatFailsMidStreamIs125(t *testing.T) {
 	}
 	if got.stdout != "half a line" {
 		t.Fatalf("what arrived before the failure is %q", got.stdout)
+	}
+}
+
+// fullDisk refuses every write, as a pipe whose reader left does.
+type fullDisk struct{}
+
+func (fullDisk) Write([]byte) (int, error) { return 0, errors.New("nowhere to write") }
+
+// TestASessionEndsWhenItsOutputHasNowhereToGo: a command that would run on is
+// left once its output cannot be written, and the caller is told why.
+func TestASessionEndsWhenItsOutputHasNowhereToGo(t *testing.T) {
+	p := newSocketPlane(t, func(_ *socketPlane, conn *websocket.Conn) {
+		for conn.WriteMessage(websocket.BinaryMessage, []byte("y\n")) == nil {
+			time.Sleep(time.Millisecond)
+		}
+	})
+	var stderr strings.Builder
+	code := make(chan int, 1)
+	go func() {
+		code <- cellacli.Run(context.Background(), cellacli.Env{
+			Args: []string{"exec", "dev", "-i", "--", "yes"}, Stdin: strings.NewReader(""), Stdout: fullDisk{}, Stderr: &stderr,
+			Getenv: environment(map[string]string{"CELLA_URL": p.server.URL, "CELLA_TOKEN": "caller-token"}),
+		})
+	}()
+	select {
+	case got := <-code:
+		if got != 125 || !strings.Contains(stderr.String(), "nowhere to write") {
+			t.Errorf("exit %d with %q, want 125 and the write that failed", got, stderr.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the command still runs with its output refused")
 	}
 }
 

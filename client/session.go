@@ -201,10 +201,12 @@ func (s *Session) Started() bool {
 	return s.started
 }
 
-// Close ends the session.
+// Close ends the session. Output nobody read is dropped with it.
 func (s *Session) Close() error {
 	err := s.conn.close()
-	<-s.done
+	// The reader may be handing over output nobody takes, which the closed
+	// pipe lets go of.
 	_ = s.out.Close()
+	<-s.done
 	return err
 }
