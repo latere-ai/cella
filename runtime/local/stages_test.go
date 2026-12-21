@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -141,6 +142,87 @@ func TestAnAttachedCommandNobodyReadsEnds(t *testing.T) {
 		if _, err := io.Copy(io.Discard, e.Stdout()); err != nil {
 			t.Errorf("the output of a command ended with %s ends with %v", name, err)
 		}
+	}
+}
+
+// TestAClosedCommandLeavesNoFiles: a command keeps what it wrote until it is
+// closed, for a reader that comes to it after the command has ended, and
+// leaves none of it on the disk after that. What a command did not close yet
+// wrote, and the main stage's log, stay.
+func TestAClosedCommandLeavesNoFiles(t *testing.T) {
+	shim(t)
+	h := newHost(t)
+	d := h.open(t, Options{Lookup: os.LookupEnv})
+	ctx := t.Context()
+	sandbox(t, d, driver.CreateSpec{ID: "sbx_files", Command: []string{"sleep", "30"}})
+	files := func() []string {
+		t.Helper()
+		var names []string
+		for _, dir := range []string{d.paths("sbx_files").logs, d.paths("sbx_files").streams} {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+		}
+		return names
+	}
+	before := files()
+	start := func(script string, timeout time.Duration) driver.Exec {
+		t.Helper()
+		e, err := d.Exec(ctx, "sbx_files", driver.ExecRequest{Command: []string{"/bin/sh", "-c", script}, Timeout: timeout})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+
+	e := start("echo out; echo err >&2; exit 3", 0)
+	if code, err := e.Wait(ctx); err != nil || code != 3 {
+		t.Fatalf("the command answered %d, %v", code, err)
+	}
+	if err := e.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := io.ReadAll(e.Stdout()); err != nil || string(out) != "out\n" {
+		t.Errorf("the output reads %q, %v after the close", out, err)
+	}
+	if out, err := io.ReadAll(e.Stderr()); err != nil || string(out) != "err\n" {
+		t.Errorf("the standard error reads %q, %v after the close", out, err)
+	}
+	if after := files(); !slices.Equal(after, before) {
+		t.Errorf("after a closed command the sandbox holds %v, want %v", after, before)
+	}
+
+	// The tenth command's files start with the first one's name.
+	first := start("sleep 30", 0)
+	for range 9 {
+		if code, err := start("true", 0).Wait(ctx); err != nil || code != 0 {
+			t.Fatalf("a command answered %d, %v", code, err)
+		}
+	}
+	held := files()
+	timed := start("echo late; sleep 30", 500*time.Millisecond)
+	if _, err := timed.Wait(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a command past its timeout answered %v", err)
+	}
+	if err := timed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := io.ReadAll(timed.Stdout()); err != nil || string(out) != "late\n" {
+		t.Errorf("the output of a command past its timeout reads %q, %v", out, err)
+	}
+	if after := files(); !slices.Equal(after, held) {
+		t.Errorf("after another closed command the sandbox holds %v, want %v", after, held)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if after := files(); slices.ContainsFunc(after, func(name string) bool { return strings.HasPrefix(name, "exec-2.") }) ||
+		!slices.ContainsFunc(after, func(name string) bool { return strings.HasPrefix(name, "exec-3.") }) {
+		t.Errorf("after the first of ten was closed the sandbox holds %v", after)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,16 +80,21 @@ func (d *Driver) Exec(ctx context.Context, id string, req driver.ExecRequest) (d
 	spec := d.stage(r, name, argv, env, workdir)
 	handle, err := d.sandbox.Launch(ctx, spec)
 	if err != nil {
-		return nil, fmt.Errorf("local: starting a command in %s: %w", id, err)
+		return nil, errors.Join(fmt.Errorf("local: starting a command in %s: %w", id, err), d.discard(id, name))
 	}
 	r.Stages = append(r.Stages, handle)
-	if err = d.save(r); err != nil {
-		_ = d.sandbox.Stop(context.WithoutCancel(ctx), handle)
-		return nil, err
-	}
-	e := &detachedExec{d: d, id: id, handle: handle, errPath: errPath, done: make(chan struct{})}
+	e := &detachedExec{d: d, id: id, name: name, handle: handle, done: make(chan struct{})}
 	e.stdout = &follower{path: spec.LogPath, ended: e.ended, closed: e.done}
 	e.stderr = &follower{path: errPath, ended: e.ended, closed: e.done}
+	// Both files are open before the command can be closed, so what it wrote
+	// is read to its end after they are removed.
+	err = errors.Join(e.stdout.open(), e.stderr.open())
+	if err == nil {
+		err = d.save(r)
+	}
+	if err != nil {
+		return nil, errors.Join(err, d.sandbox.Stop(context.WithoutCancel(ctx), handle), d.discard(id, name))
+	}
 	// The caller going away, or its timeout passing, ends the command: the
 	// work is nobody's any longer. A crash of this process ends neither,
 	// which is what a detached stage is for.
@@ -116,8 +122,8 @@ func (d *Driver) Exec(ctx context.Context, id string, req driver.ExecRequest) (d
 type detachedExec struct {
 	d              *Driver
 	id             string
+	name           string
 	handle         hostsandbox.StageHandle
-	errPath        string
 	stdout, stderr *follower
 
 	once sync.Once
@@ -135,6 +141,11 @@ func (e *detachedExec) Stderr() io.Reader { return e.stderr }
 // ended reports whether the stage has finished, so a reader at the end of its
 // file knows nothing more is coming.
 func (e *detachedExec) ended() bool {
+	select {
+	case <-e.done:
+		return true
+	default:
+	}
 	status, err := e.d.sandbox.Observe(context.Background(), e.handle)
 	return err != nil || !status.Running
 }
@@ -160,7 +171,8 @@ func (e *detachedExec) Wait(ctx context.Context) (int, error) {
 		case status.Gone:
 			return -1, ErrLost
 		case !status.Running:
-			e.forget()
+			// Close drops it again, and answers why it cannot.
+			_ = e.forget()
 			return status.ExitCode, nil
 		}
 		select {
@@ -173,7 +185,7 @@ func (e *detachedExec) Wait(ctx context.Context) (int, error) {
 	}
 }
 
-// Close ends the command, together with what it started, and forgets its
+// Close ends the command, together with what it started, and removes its
 // files: the driver keeps no command's output.
 func (e *detachedExec) Close() error {
 	return e.end(context.Background(), fmt.Errorf("%w: the command was closed", driver.ErrNotRunning))
@@ -181,31 +193,55 @@ func (e *detachedExec) Close() error {
 
 // end stops the stage once, for the reason given, which Wait answers. The
 // stop outlives ctx, which has often ended already: it is what ended the
-// command.
+// command. The files go last: the stop and a wait both read the stage's
+// status.
 func (e *detachedExec) end(ctx context.Context, why error) error {
 	var err error
 	e.once.Do(func() {
 		e.why = why
 		e.ending.Store(true)
 		err = e.d.sandbox.Stop(context.WithoutCancel(ctx), e.handle)
-		e.forget()
 		close(e.done)
+		err = errors.Join(err, e.forget(), e.d.discard(e.id, e.name))
 	})
 	return err
 }
 
-// forget drops the stage from the sandbox's record and removes its files.
-func (e *detachedExec) forget() {
+// discard removes what a detached command left on the disk: its output, and
+// the policy and the status its stage ran with.
+func (d *Driver) discard(id, name string) error {
+	p := d.paths(id)
+	var failed error
+	for _, dir := range []string{p.logs, p.streams} {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			failed = errors.Join(failed, err)
+		}
+		for _, entry := range entries {
+			if !strings.HasPrefix(entry.Name(), name+".") {
+				continue
+			}
+			if err = os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				failed = errors.Join(failed, err)
+			}
+		}
+	}
+	return failed
+}
+
+// forget drops the stage from the sandbox's record.
+func (e *detachedExec) forget() error {
 	e.d.mu.Lock()
 	defer e.d.mu.Unlock()
 	r, err := e.d.load(e.id)
+	if errors.Is(err, driver.ErrNotFound) {
+		return nil
+	}
 	if err != nil {
-		return
+		return err
 	}
 	r.Stages = slices.DeleteFunc(r.Stages, func(h hostsandbox.StageHandle) bool { return h == e.handle })
-	if e.d.save(r) == nil {
-		_ = os.Remove(e.errPath)
-	}
+	return e.d.save(r)
 }
 
 // follower reads a file as it grows, ending at its end once the writer has
@@ -217,13 +253,20 @@ type follower struct {
 	f      *os.File
 }
 
+// open opens the file, once it is there.
+func (f *follower) open() error {
+	file, err := os.Open(f.path)
+	if err != nil {
+		return err
+	}
+	f.f = file
+	return nil
+}
+
 func (f *follower) Read(p []byte) (int, error) {
 	for {
 		if f.f == nil {
-			file, err := os.Open(f.path)
-			if err == nil {
-				f.f = file
-			} else if !errors.Is(err, os.ErrNotExist) {
+			if err := f.open(); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return 0, err
 			}
 		}

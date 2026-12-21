@@ -44,6 +44,8 @@ refused before it is pushed.
   longer than 1 MiB.
 - **A command past its timeout says so on the local runtime.** It answered
   that the command was lost with the process that held it.
+- **The local runtime removes a command's output from the disk once the
+  command is closed.** It stayed until the sandbox was deleted.
 
 ## v0.26.1 - 2026-12-12
 
