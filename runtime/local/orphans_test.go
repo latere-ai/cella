@@ -330,11 +330,20 @@ func TestDriverStartsOverRecordsItCannotEnd(t *testing.T) {
 	}
 }
 
-// TestStartTimeReadsPs: the start time of this process reads, and one of a
-// process that does not exist is an error.
+// TestStartTimeReadsPs: the start time of this process reads, stays the same
+// when the computer moves to another time zone, and one of a process that does
+// not exist is an error.
 func TestStartTimeReadsPs(t *testing.T) {
-	if started, err := startTime(os.Getpid()); err != nil || started <= 0 || started > time.Now().Unix() {
-		t.Errorf("this process started at %d, %v", started, err)
+	self, err := identify(os.Getpid())
+	if err != nil || self.Start <= 0 || self.Start > time.Now().Unix() {
+		t.Errorf("this process started at %d, %v", self.Start, err)
+	}
+	// At least one of the two is another zone than the computer's own.
+	for _, zone := range []string{"Asia/Tokyo", "America/Los_Angeles"} {
+		t.Setenv("TZ", zone)
+		if !self.running() {
+			t.Errorf("in %s this process is not the one its record names", zone)
+		}
 	}
 	if _, err := startTime(999999); err == nil {
 		t.Error("a process that does not exist has a start time")

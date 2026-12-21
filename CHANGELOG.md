@@ -112,6 +112,9 @@ refused before it is pushed.
   already had the bound, and HTTP/1.1 already broke off.
 - **A program in the local runtime gets a plain HTTP answer as it arrives.**
   An answer the destination breaks off ends as broken off.
+- **A command in a sandbox on your computer is still found after the
+  computer changes time zone.** A stop, a delete and a driver's start end a
+  command left running from before the change.
 
 ## v0.26.1 - 2026-12-12
 

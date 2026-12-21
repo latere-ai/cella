@@ -75,20 +75,22 @@ func (s attachedStage) end() error {
 // and on procps alike: "Sat Sep 12 21:17:31 2026".
 const psStartLayout = "Mon Jan _2 15:04:05 2006"
 
-// startTime is a process's start time in Unix seconds, read through ps with
-// the locale pinned, which is how the sandbox runtime reads its own stages,
-// so one code path serves macOS and Linux. ps answers at once, and a stop or
+// startTime is a process's start time in Unix seconds, read through ps, which
+// is how the sandbox runtime reads its own stages, so one code path serves
+// macOS and Linux. ps prints in its locale and its time zone, so both are
+// pinned: a computer that moves to another zone reads the start time a record
+// already holds. ps answers at once, and a stop or
 // a driver's start that reads it has no caller's context to end it by. A test
 // replaces it.
 var startTime = func(pid int) (int64, error) {
 	command := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "lstart=") //nolint:gosec,noctx // a fixed command over an integer pid
-	command.Env = append(os.Environ(), "LC_ALL=C")
+	command.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC")
 	output, err := command.Output()
 	if err != nil {
 		return 0, fmt.Errorf("local: reading the start time of process %d: %w", pid, err)
 	}
 	text := strings.Join(strings.Fields(string(output)), " ")
-	started, err := time.ParseInLocation(psStartLayout, text, time.Local)
+	started, err := time.ParseInLocation(psStartLayout, text, time.UTC)
 	if err != nil {
 		return 0, fmt.Errorf("local: reading the start time of process %d: ps printed %q: %w", pid, text, err)
 	}
