@@ -60,6 +60,8 @@ refused before it is pushed.
   so the boundary's lists hold for every name the door dials.
 - **An answer that streams, such as server-sent events, reaches the client
   behind the gateway's reverse door as it comes.**
+- **The gateway's reverse door sends a path as it was written**, so a name
+  with an escaped slash, such as a GitLab project's, reaches the upstream.
 
 ## v0.26.1 - 2026-12-12
 

@@ -459,6 +459,30 @@ func TestTheReverseDoorStreams(t *testing.T) {
 	}
 }
 
+// TestTheReverseDoorKeepsThePathAsWritten: the upstream reads the path and
+// the query in the escapes the client wrote.
+func TestTheReverseDoorKeepsThePathAsWritten(t *testing.T) {
+	var asked atomic.Value
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { asked.Store(r.RequestURI) }))
+	defer upstream.Close()
+	trust := x509.NewCertPool()
+	trust.AddCert(upstream.Certificate())
+	h := newHarness(t, hostPort(t, upstream.URL), trust)
+	h.store.Apply(egress.Map{Principal: "sandbox:sbx_a", Version: 1, Credential: "c", Mode: v1.EgressAllowlist, Allow: []string{"api.example.com"}})
+	for _, want := range []string{
+		"/projects/group%2Fproject/issues",
+		"/a%20b/c%3Fd?q=%2F&r=a+b",
+		"//double//slash/",
+		"/",
+	} {
+		if resp, body := reverse(t, h.reverse.URL+"/api.example.com"+want, "c", nil); resp.StatusCode != http.StatusOK {
+			t.Errorf("%s answered %d %q", want, resp.StatusCode, body)
+		} else if asked.Load() != want {
+			t.Errorf("the upstream was asked for %q, want %q", asked.Load(), want)
+		}
+	}
+}
+
 // TestTheReverseDoorReadsAPort: a destination written with a port on the
 // reverse door is decided by its host, refused before any dial where that
 // host is an address no boundary admits, and dialed and filed at the port
@@ -679,17 +703,24 @@ func TestSplitReversePath(t *testing.T) {
 		path, host, rest string
 		ok               bool
 	}{
+		{"/api.example.com/projects/group%2Fproject?a=%2F&b=%26", "api.example.com", "/projects/group%2Fproject?a=%2F&b=%26", true},
+		{"/api.example.com//v1//a%20b", "api.example.com", "//v1//a%20b", true},
+		{"/api%2Eexample.com/v1", "api.example.com", "/v1", true},
+		{"/api.example.com%2Fv1/things", "", "", false},
 		{"/api.example.com/v1/things", "api.example.com", "/v1/things", true},
 		{"/api.example.com", "api.example.com", "/", true},
 		{"/api.example.com/", "api.example.com", "/", true},
 		{"/", "", "", false},
-		{"", "", "", false},
 		{"/xn--mnchen-3ya.example.com/v1", "xn--mnchen-3ya.example.com", "/v1", true},
 		{"/m\u00fcnchen.example.com/v1", "", "", false},
 	} {
-		host, rest, ok := splitReversePath(tc.path)
-		if host != tc.host || rest != tc.rest || ok != tc.ok {
-			t.Errorf("splitReversePath(%q) = %q, %q, %v, want %q, %q, %v", tc.path, host, rest, ok, tc.host, tc.rest, tc.ok)
+		u, err := url.Parse("http://gateway" + tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		host, rest, ok := splitReversePath(u)
+		if host != tc.host || rest.String() != tc.rest || ok != tc.ok {
+			t.Errorf("splitReversePath(%q) = %q, %q, %v, want %q, %q, %v", tc.path, host, rest.String(), ok, tc.host, tc.rest, tc.ok)
 		}
 	}
 }

@@ -296,7 +296,7 @@ func (g *gate) tunnel(w http.ResponseWriter, r *http.Request, d decision, host s
 // uses, and it leaves Authorization free for the upstream's own placeholder.
 func (g *gate) ServeReverse(w http.ResponseWriter, r *http.Request) {
 	started := g.now()
-	authority, rest, ok := splitReversePath(r.URL.Path)
+	authority, rest, ok := splitReversePath(r.URL)
 	// The segment is host or host:port, as a CONNECT's authority is, and
 	// the host alone is what the boundary and the address checks read.
 	host, port := splitHostPort(authority, 443)
@@ -312,7 +312,7 @@ func (g *gate) ServeReverse(w http.ResponseWriter, r *http.Request) {
 	}
 	rec := egress.Record{
 		Principal: d.principal, Door: egress.DoorReverse, Host: host, Port: port,
-		Decision: d.verdict, Reason: d.reason, Method: r.Method, Path: rest, At: started,
+		Decision: d.verdict, Reason: d.reason, Method: r.Method, Path: rest.Path, At: started,
 	}
 	if !d.allowed() {
 		g.record(rec)
@@ -378,8 +378,8 @@ func (f flushed) Write(p []byte) (int, error) {
 // substitutes every placeholder the destination is in scope for. A
 // substitution that cannot be made fails the request rather than sending a
 // placeholder the caller meant to be a value.
-func (g *gate) upstreamRequest(r *http.Request, host string, port int, path, principal string) (*http.Request, error) {
-	target := &url.URL{Scheme: "https", Host: authorityOf(host, port), Path: path, RawQuery: r.URL.RawQuery}
+func (g *gate) upstreamRequest(r *http.Request, host string, port int, target url.URL, principal string) (*http.Request, error) {
+	target.Scheme, target.Host = "https", authorityOf(host, port)
 	out, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), r.Body)
 	if err != nil {
 		return nil, err
@@ -425,19 +425,20 @@ func proxyCredential(header string) string {
 	return password
 }
 
-// splitReversePath cuts the destination out of the first path segment. The
-// name is the one the boundary is written in and the one that is dialed, so
-// it is ASCII: an international name is given in its xn-- form.
-func splitReversePath(path string) (host, rest string, ok bool) {
-	trimmed := strings.TrimPrefix(path, "/")
-	host, rest, found := strings.Cut(trimmed, "/")
-	if host == "" || strings.ContainsFunc(host, func(r rune) bool { return r > unicode.MaxASCII }) {
-		return "", "", false
+// splitReversePath cuts the destination out of the first path segment, and
+// answers it and the path and query behind it, escaped as the client wrote
+// them: to many services "a%2Fb" and "a/b" are two things. The name is the
+// one the boundary is written in and the one that is dialed, so it is ASCII:
+// an international name is given in its xn-- form.
+func splitReversePath(u *url.URL) (host string, rest url.URL, ok bool) {
+	first, escaped, _ := strings.Cut(strings.TrimPrefix(u.EscapedPath(), "/"), "/")
+	host, hostErr := url.PathUnescape(first)
+	path, pathErr := url.PathUnescape(escaped)
+	if hostErr != nil || pathErr != nil || host == "" ||
+		strings.ContainsFunc(host, func(r rune) bool { return r == '/' || r > unicode.MaxASCII }) {
+		return "", url.URL{}, false
 	}
-	if !found {
-		return host, "/", true
-	}
-	return host, "/" + rest, true
+	return host, url.URL{Path: "/" + path, RawPath: "/" + escaped, RawQuery: u.RawQuery}, true
 }
 
 // authorityOf writes a destination back as a URL's host: the host alone on
