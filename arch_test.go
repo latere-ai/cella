@@ -51,19 +51,23 @@ var engines = map[string][]string{
 	"./manifest/v1":     nil,
 	"./runtime":         nil,
 	"./runtime/display": nil, // the desktop vocabulary: the standard library alone
-	"./runtime/native":  nil, // the native driver runs host processes: no client
+	// The native driver runs host processes and has no client. It shares
+	// hostfile, the files of a directory on this computer, with the local
+	// driver, and projection, the variables a driver adds to a sandbox's own,
+	// with podman. Both reach the contract and the standard library alone.
+	"./runtime/native": {module + "/runtime/internal/hostfile", module + "/runtime/internal/projection"},
 	// The local driver confines a host process in the operating system's
 	// own sandbox through hostsandbox, which reaches one helper of its own
 	// and the rule for which addresses are public, and nothing else
 	// (spec 081).
-	"./runtime/local": {"latere.ai/x/pkg/hostsandbox", "latere.ai/x/pkg/uniq", "latere.ai/x/pkg/internal/netaddr"},
+	"./runtime/local": {module + "/runtime/internal/hostfile", "latere.ai/x/pkg/hostsandbox", "latere.ai/x/pkg/uniq", "latere.ai/x/pkg/internal/netaddr"},
 	// The program a volume's fill runs inside the source image: it copies
 	// files from one directory to another, with the standard library alone.
 	"./runtime/k8s/fill": nil,
 	// The podman driver speaks libpod over net/http, so it needs no client
 	// module; fileshell is the file programs it shares with the other
 	// container driver.
-	"./runtime/podman": {module + "/runtime/internal/fileshell"},
+	"./runtime/podman": {module + "/runtime/internal/fileshell", module + "/runtime/internal/projection"},
 	"./controller":     nil,
 	"./egress":         nil, // the boundary compiler computes over the contract types
 	"./autosize":       nil, // the sizing policy computes over numbers: the standard library alone
