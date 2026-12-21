@@ -119,12 +119,6 @@ func TestArchiveFailuresPreserveDestination(t *testing.T) {
 	if err = d.ImportTar(ctx, "one", "/workspace", &b); !errors.Is(err, driver.ErrInvalid) {
 		t.Fatal(err)
 	}
-	cancelled, cancel := context.WithCancel(ctx)
-	cancel()
-	r := &contextReader{ctx: cancelled, r: strings.NewReader("body")}
-	if _, err = r.Read(make([]byte, 8)); !errors.Is(err, context.Canceled) {
-		t.Fatal(err)
-	}
 }
 
 type brokenWriter struct{}

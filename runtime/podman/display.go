@@ -196,7 +196,6 @@ func (d *Driver) Screen(ctx context.Context, id string, fps int, format string) 
 	if err != nil {
 		return nil, err
 	}
-	stream := &execStream{exec: e}
 	end := func() {
 		// The clean-up runs after the caller's context may already be done,
 		// so it carries the context's values and none of its cancellation.
@@ -206,15 +205,8 @@ func (d *Driver) Screen(ctx context.Context, id string, fps int, format string) 
 				"sandbox", id, "error", err)
 		}
 	}
-	return display.Frames(ctx, stream, format, end), nil
+	return display.Frames(ctx, display.Stream(e), format, end), nil
 }
-
-// execStream is one exec session read as a stream: the command's standard
-// output, and Close ending the session.
-type execStream struct{ exec driver.Exec }
-
-func (s *execStream) Read(p []byte) (int, error) { return s.exec.Stdout().Read(p) }
-func (s *execStream) Close() error               { return s.exec.Close() }
 
 // Input runs one batch against the desktop. The batch is validated against
 // this sandbox's own geometry before its first event runs, so a coordinate off

@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	driver "latere.ai/x/cella/runtime"
+	"latere.ai/x/cella/runtime/internal/hostfile"
 )
 
 // MaxArchiveBytes bounds what one archive written into a sandbox holds.
@@ -156,7 +157,7 @@ func (d *Driver) Stat(ctx context.Context, id, p string) (driver.FileInfo, error
 	if err != nil {
 		return driver.FileInfo{}, fileError(err)
 	}
-	return describe(p, info), nil
+	return hostfile.Describe(p, info), nil
 }
 
 // ReadDir lists the immediate entries of a directory, sorted by name. An
@@ -197,7 +198,7 @@ func (d *Driver) ReadDir(ctx context.Context, id, p string) ([]driver.FileInfo, 
 		if sameFile(denied, info) {
 			continue
 		}
-		out = append(out, describe(path.Join(p, entry.Name()), info))
+		out = append(out, hostfile.Describe(path.Join(p, entry.Name()), info))
 	}
 	slices.SortFunc(out, func(a, b driver.FileInfo) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
@@ -223,7 +224,7 @@ func (d *Driver) Open(ctx context.Context, id, p string) (io.ReadCloser, driver.
 		_ = root.Close()
 		return nil, driver.FileInfo{}, fileError(err)
 	}
-	return &rootedFile{File: f, root: root}, describe(p, info), nil
+	return &rootedFile{File: f, root: root}, hostfile.Describe(p, info), nil
 }
 
 // rootedFile closes its area's handle with the file.
@@ -246,8 +247,8 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	if rel == "." {
 		return 0, fmt.Errorf("%w: the workspace itself is not a file", driver.ErrInvalid)
 	}
-	if err = parents(root, rel); err != nil {
-		return 0, err
+	if err = hostfile.Parents(root, rel); err != nil {
+		return 0, fileError(err)
 	}
 	mode := req.Mode.Perm()
 	if mode == 0 {
@@ -268,7 +269,7 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	if source == nil {
 		source = strings.NewReader("")
 	}
-	body := io.Reader(&contextReader{ctx: ctx, r: source})
+	body := hostfile.Reader(ctx, source)
 	if req.MaxBytes > 0 {
 		body = io.LimitReader(body, req.MaxBytes+1)
 	}
@@ -300,7 +301,7 @@ func (d *Driver) Mkdir(ctx context.Context, id, p string) error {
 		return fmt.Errorf("%w: the workspace itself is not the caller's to make", driver.ErrInvalid)
 	}
 	if err = root.MkdirAll(rel, 0o755); err != nil {
-		if name, yes := notADirectory(root, rel); yes {
+		if name, yes := hostfile.NotADirectory(root, rel); yes {
 			return fmt.Errorf("%w: %s is not a directory", driver.ErrInvalid, name)
 		}
 		return fileError(err)
@@ -365,48 +366,10 @@ func (d *Driver) Move(ctx context.Context, id, from, to string) error {
 	if info, err := root.Stat(destination); err == nil && info.IsDir() {
 		return fmt.Errorf("%w: %s is a directory, and a move never nests the source inside one", driver.ErrInvalid, to)
 	}
-	if err := parents(root, destination); err != nil {
-		return err
-	}
-	return fileError(root.Rename(source, destination))
-}
-
-// parents creates the directories above rel.
-func parents(root *os.Root, rel string) error {
-	dir := path.Dir(rel)
-	if dir == "." {
-		return nil
-	}
-	if err := root.MkdirAll(dir, 0o700); err != nil {
-		if name, yes := notADirectory(root, dir); yes {
-			return fmt.Errorf("%w: %s is not a directory", driver.ErrInvalid, name)
-		}
+	if err := hostfile.Parents(root, destination); err != nil {
 		return fileError(err)
 	}
-	return nil
-}
-
-// notADirectory names the first component at or above rel that exists, and
-// says whether it is something other than a directory.
-func notADirectory(root *os.Root, rel string) (string, bool) {
-	for above := rel; above != "." && above != "/"; above = path.Dir(above) {
-		if info, err := root.Lstat(above); err == nil {
-			return above, !info.IsDir()
-		}
-	}
-	return "", false
-}
-
-// describe renders one entry as the contract's FileInfo.
-func describe(p string, info fs.FileInfo) driver.FileInfo {
-	size := info.Size()
-	if info.IsDir() {
-		size = 0
-	}
-	return driver.FileInfo{
-		Name: path.Base(p), Path: p, Size: size,
-		Mode: info.Mode() & (fs.ModePerm | fs.ModeDir), ModTime: info.ModTime().UTC(), IsDir: info.IsDir(),
-	}
+	return fileError(root.Rename(source, destination))
 }
 
 // fileError turns the filesystem's answers into the contract's.
@@ -449,19 +412,6 @@ func missing(err error) error {
 		return &missingFile{path: linkErr.Old, err: err}
 	}
 	return fmt.Errorf("%w: %w", driver.ErrNotFound, err)
-}
-
-// contextReader ends a copy when its context does.
-type contextReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (r *contextReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.r.Read(p)
 }
 
 // ImportTar extracts an archive below a directory of the sandbox's own. It
@@ -536,7 +486,7 @@ func importFile(ctx context.Context, root *os.Root, name string, mode os.FileMod
 		return fileError(err)
 	}
 	defer func() { _ = root.Remove(temp) }()
-	_, err = io.Copy(f, &contextReader{ctx: ctx, r: src})
+	_, err = io.Copy(f, hostfile.Reader(ctx, src))
 	if err == nil {
 		err = f.Chmod(mode)
 	}
@@ -601,7 +551,7 @@ func (d *Driver) ExportTar(ctx context.Context, id string, paths []string, dst i
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(tw, &contextReader{ctx: ctx, r: f})
+			_, err = io.Copy(tw, hostfile.Reader(ctx, f))
 			return errors.Join(err, f.Close())
 		})
 		_ = root.Close()

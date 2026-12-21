@@ -20,9 +20,11 @@ package fileshell
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	driver "latere.ai/x/cella/runtime"
@@ -298,4 +300,40 @@ func One(out, path string) (driver.FileInfo, error) {
 	entry := entries[0]
 	entry.Path = path
 	return entry, nil
+}
+
+// Body is a write's body on its way into the container. It keeps the reason
+// the body ended, which the copy into the container does not report back. The
+// copy runs on the transport's goroutine, so the reason crosses one and is
+// guarded.
+type Body struct {
+	r  io.Reader
+	mu sync.Mutex
+	// failure is why the body ended, if it did not end of its own accord.
+	failure error
+}
+
+// NewBody is the body r carries, an empty one when r is nil.
+func NewBody(r io.Reader) *Body {
+	if r == nil {
+		r = strings.NewReader("")
+	}
+	return &Body{r: r}
+}
+
+func (b *Body) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if err != nil && err != io.EOF {
+		b.mu.Lock()
+		b.failure = err
+		b.mu.Unlock()
+	}
+	return n, err
+}
+
+// Err is why the body ended, read once the copy of it has finished.
+func (b *Body) Err() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failure
 }

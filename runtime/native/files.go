@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	driver "latere.ai/x/cella/runtime"
+	"latere.ai/x/cella/runtime/internal/hostfile"
 )
 
 // MaxArchiveBytes limits the sum of uncompressed file bytes accepted per import.
@@ -118,7 +119,7 @@ func importFile(ctx context.Context, root *os.Root, name string, mode os.FileMod
 		return err
 	}
 	defer func() { _ = root.Remove(temp) }()
-	_, err = io.Copy(f, &contextReader{ctx: ctx, r: src})
+	_, err = io.Copy(f, hostfile.Reader(ctx, src))
 	if err == nil {
 		err = f.Chmod(mode)
 	}
@@ -127,18 +128,6 @@ func importFile(ctx context.Context, root *os.Root, name string, mode os.FileMod
 		return err
 	}
 	return root.Rename(temp, name)
-}
-
-type contextReader struct {
-	ctx context.Context
-	r   io.Reader
-}
-
-func (r *contextReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	return r.r.Read(p)
 }
 
 // ExportTar writes workspace-relative names, preserving file permissions. Links
@@ -187,7 +176,7 @@ func (d *Driver) ExportTar(ctx context.Context, id string, paths []string, dst i
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(tw, &contextReader{ctx: ctx, r: f})
+			_, err = io.Copy(tw, hostfile.Reader(ctx, f))
 			return errors.Join(err, f.Close())
 		})
 		if err != nil {

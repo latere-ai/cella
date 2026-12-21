@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	driver "latere.ai/x/cella/runtime"
+	"latere.ai/x/cella/runtime/internal/hostfile"
 )
 
 var _ driver.FileStore = (*Driver)(nil)
@@ -32,7 +33,7 @@ func (d *Driver) Stat(ctx context.Context, id, p string) (driver.FileInfo, error
 	if err != nil {
 		return driver.FileInfo{}, fileError(err)
 	}
-	return describe(p, info), nil
+	return hostfile.Describe(p, info), nil
 }
 
 // ReadDir lists the immediate entries of a directory, sorted by name.
@@ -67,7 +68,7 @@ func (d *Driver) ReadDir(ctx context.Context, id, p string) ([]driver.FileInfo, 
 			}
 			return nil, fileError(err)
 		}
-		out = append(out, describe(path.Join(p, entry.Name()), info))
+		out = append(out, hostfile.Describe(path.Join(p, entry.Name()), info))
 	}
 	slices.SortFunc(out, func(a, b driver.FileInfo) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
@@ -94,7 +95,7 @@ func (d *Driver) Open(ctx context.Context, id, p string) (io.ReadCloser, driver.
 		_ = root.Close()
 		return nil, driver.FileInfo{}, fileError(err)
 	}
-	return &rootedFile{File: f, root: root}, describe(p, info), nil
+	return &rootedFile{File: f, root: root}, hostfile.Describe(p, info), nil
 }
 
 // rootedFile closes the workspace handle with the file it came from.
@@ -117,8 +118,8 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	if rel == "." {
 		return 0, fmt.Errorf("%w: the workspace itself is not a file", driver.ErrInvalid)
 	}
-	if err := parents(root, rel); err != nil {
-		return 0, err
+	if err := hostfile.Parents(root, rel); err != nil {
+		return 0, fileError(err)
 	}
 	mode := req.Mode.Perm()
 	if mode == 0 {
@@ -139,7 +140,7 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	if source == nil {
 		source = strings.NewReader("")
 	}
-	body := io.Reader(&contextReader{ctx: ctx, r: source})
+	body := hostfile.Reader(ctx, source)
 	if req.MaxBytes > 0 {
 		// One byte past the bound separates a body at the bound from one over
 		// it without reading the rest of it.
@@ -173,7 +174,7 @@ func (d *Driver) Mkdir(ctx context.Context, id, p string) error {
 		return fmt.Errorf("%w: the workspace itself is not the caller's to make", driver.ErrInvalid)
 	}
 	if err := root.MkdirAll(rel, 0o755); err != nil {
-		if name, yes := notADirectory(root, rel); yes {
+		if name, yes := hostfile.NotADirectory(root, rel); yes {
 			return fmt.Errorf("%w: %s is not a directory", driver.ErrInvalid, name)
 		}
 		return fileError(err)
@@ -216,40 +217,10 @@ func (d *Driver) Move(ctx context.Context, id, from, to string) error {
 	if info, err := root.Stat(destination); err == nil && info.IsDir() {
 		return fmt.Errorf("%w: %s is a directory, and a move never nests the source inside one", driver.ErrInvalid, to)
 	}
-	if err := parents(root, destination); err != nil {
-		return err
-	}
-	return fileError(root.Rename(source, destination))
-}
-
-// parents creates the directories above rel. A parent that exists and is not
-// a directory is the caller's mistake, not the filesystem's failure, and the
-// portable error for it says only that the operation could not be done.
-func parents(root *os.Root, rel string) error {
-	dir := path.Dir(rel)
-	if dir == "." {
-		return nil
-	}
-	if err := root.MkdirAll(dir, 0o700); err != nil {
-		if name, yes := notADirectory(root, dir); yes {
-			return fmt.Errorf("%w: %s is not a directory", driver.ErrInvalid, name)
-		}
+	if err := hostfile.Parents(root, destination); err != nil {
 		return fileError(err)
 	}
-	return nil
-}
-
-// notADirectory names the first component at or above rel that exists, and
-// says whether it is something other than a directory. The portable error for
-// a path below a file says only that the operation could not be done, so the
-// reason is read back here.
-func notADirectory(root *os.Root, rel string) (string, bool) {
-	for above := rel; above != "." && above != "/"; above = path.Dir(above) {
-		if info, err := root.Lstat(above); err == nil {
-			return above, !info.IsDir()
-		}
-	}
-	return "", false
+	return fileError(root.Rename(source, destination))
 }
 
 // resolution says whether the last component of a path is followed. An
@@ -316,22 +287,6 @@ func (d *Driver) contain(dir, p string, how resolution) (string, error) {
 // under reports whether p is base or below it.
 func under(p, base string) bool {
 	return p == base || strings.HasPrefix(p, base+string(filepath.Separator))
-}
-
-// describe renders one entry as the contract's FileInfo.
-func describe(p string, info fs.FileInfo) driver.FileInfo {
-	size := info.Size()
-	if info.IsDir() {
-		size = 0
-	}
-	return driver.FileInfo{
-		Name:    path.Base(p),
-		Path:    p,
-		Size:    size,
-		Mode:    info.Mode() & (fs.ModePerm | fs.ModeDir),
-		ModTime: info.ModTime().UTC(),
-		IsDir:   info.IsDir(),
-	}
 }
 
 // fileError turns the filesystem's answers into the contract's.

@@ -118,6 +118,22 @@ func PortsListening(ctx context.Context, run Runner) (map[int]bool, error) {
 // sandbox, so it carries no byte a path cannot.
 func NewSession() string { return strings.ToLower(rand.Text()[:16]) }
 
+// Session is one command running inside a sandbox: what a driver's exec
+// answers.
+type Session interface {
+	Stdout() io.Reader
+	Close() error
+}
+
+// Stream reads a screen session's frames: the command's standard output, and
+// Close ending the session.
+func Stream(s Session) io.ReadCloser { return &stream{session: s} }
+
+type stream struct{ session Session }
+
+func (s *stream) Read(p []byte) (int, error) { return s.session.Stdout().Read(p) }
+func (s *stream) Close() error               { return s.session.Close() }
+
 // Frames reads length-prefixed frames off one screen session and sends them
 // on a channel with room for one. A frame that finds the channel full is
 // dropped rather than queued, which is the rule spec 023 states: a consumer
