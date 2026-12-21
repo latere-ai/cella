@@ -169,7 +169,9 @@ its version, resolves, and `Put`s with that version; a row that moved
 in between is `ErrVersionConflict`, which [[008-api]] returns as 409
 `version_conflict`. `(kind, owner, name)` is unique among rows with
 `deleted_at` null, which is what backs `name_taken` and lets a name be
-reused after delete. Status carries the controller's own phases,
+reused after delete. An environment's id is its name, so a create of a
+deleted environment's name takes its row, at the version after the
+deleted one's. Status carries the controller's own phases,
 `Queued` and `Recovering`, which no driver reports and `Rebuild`
 never removes. `Count` is the count ceiling's query
 ([[007-admission]]).

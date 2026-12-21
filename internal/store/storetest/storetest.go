@@ -152,6 +152,40 @@ func names(t TB, open Opener) {
 	fails(t, s, store.ErrNotFound, "a second delete of one row", func(tx store.Tx) error {
 		return tx.Desired().Delete(ctx, store.KindSandbox, "sbx_a")
 	})
+	fails(t, s, store.ErrVersionConflict, "a create under the id of a deleted sandbox", func(tx store.Tx) error {
+		_, err := tx.Desired().Put(ctx, object("sbx_a", "alice", "again"), 0)
+		return err
+	})
+	// An environment's id is its name, so the name is free again only if the
+	// deleted row gives its place up. The version goes on from the one it had,
+	// and a condition on the old environment never holds of the new one.
+	env := object("env_two", "alice", "env_two")
+	env.Kind = store.KindEnvironment
+	last := put(t, s, env, 0)
+	with(t, s, func(tx store.Tx) error { return tx.Desired().Delete(ctx, store.KindEnvironment, "env_two") })
+	env.Owner = "bob"
+	again := put(t, s, env, 0)
+	if again <= last {
+		t.Errorf("the environment created again took version %d, want one past %d", again, last)
+	}
+	with(t, s, func(tx store.Tx) error {
+		got, err := tx.Desired().Get(ctx, store.KindEnvironment, "env_two")
+		if err != nil {
+			return err
+		}
+		if got.Owner != "bob" || got.Version != again {
+			t.Errorf("the environment created again reads back as %s's at version %d, want bob's at %d", got.Owner, got.Version, again)
+		}
+		return nil
+	})
+	fails(t, s, store.ErrVersionConflict, "a write at the version the deleted environment had", func(tx store.Tx) error {
+		_, err := tx.Desired().Put(ctx, env, last)
+		return err
+	})
+	fails(t, s, store.ErrVersionConflict, "a create over a live environment", func(tx store.Tx) error {
+		_, err := tx.Desired().Put(ctx, env, 0)
+		return err
+	})
 	fails(t, s, store.ErrNotFound, "a name nobody holds", func(tx store.Tx) error {
 		_, err := tx.Desired().ByName(ctx, store.KindSandbox, "alice", "nothing")
 		return err

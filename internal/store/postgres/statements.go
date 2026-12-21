@@ -82,8 +82,11 @@ func (x desired) Put(ctx context.Context, obj store.Object, ifVersion int64) (in
 	if ifVersion == 0 {
 		var version int64
 		err := x.q.QueryRow(ctx, `insert into objects (id, kind, owner, name, environment, phase, labels, data, status, sealed_key, sealed)
-			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning version`,
+			values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`+insteadOfDeleted+` returning version`,
 			obj.ID, obj.Kind, obj.Owner, obj.Name, obj.Environment, obj.Phase, labels, data, status, wrapped, sealed).Scan(&version)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, store.ErrVersionConflict
+		}
 		if err != nil {
 			return 0, writeError(err, "creating the object")
 		}
@@ -105,6 +108,18 @@ func (x desired) Put(ctx context.Context, obj store.Object, ifVersion int64) (in
 	}
 	return version, nil
 }
+
+// insteadOfDeleted lets a create of an environment take the row a deleted one
+// of its name left. An environment's id is its name, so without it a name
+// could be used once. The version goes on from the deleted row's, and a
+// condition on the deleted environment never holds of the new one. Every
+// other kind has an id of its own that no create names twice.
+const insteadOfDeleted = `
+			on conflict (id) do update set owner = excluded.owner, name = excluded.name, environment = excluded.environment,
+				phase = excluded.phase, labels = excluded.labels, data = excluded.data, status = excluded.status,
+				sealed_key = excluded.sealed_key, sealed = excluded.sealed, last_applied = null,
+				version = objects.version + 1, created_at = now(), updated_at = now(), deleted_at = null
+			where objects.kind = '` + store.KindEnvironment + `' and excluded.kind = objects.kind and objects.deleted_at is not null`
 
 // heldPhase is the phase a row holds, read from the status the controller
 // writes and not from the denormalized column: the status is what a sandbox, a

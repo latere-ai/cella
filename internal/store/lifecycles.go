@@ -97,7 +97,8 @@ const (
 
 // RowTable is the lifecycle of the row of any object kind. Put creates it
 // live and Delete ends it: a deleted row keeps its id and frees its name, and
-// no write brings it back.
+// no write brings it back. An environment's id is its name, so the next
+// environment of that name is a new object stored in the deleted one's place.
 var RowTable = statemachine.Must(statemachine.New("Row", []RowState{RowLive}, map[RowState][]RowState{
 	RowLive:    {RowDeleted},
 	RowDeleted: nil,

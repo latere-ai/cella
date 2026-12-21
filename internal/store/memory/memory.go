@@ -253,6 +253,12 @@ func (x desired) Put(ctx context.Context, obj store.Object, ifVersion int64) (in
 		return 0, err
 	}
 	current, held := x.d.objects[obj.ID]
+	version := ifVersion + 1
+	if ifVersion == 0 && held && obj.Kind == store.KindEnvironment && current.Kind == obj.Kind && !current.DeletedAt.IsZero() {
+		// An environment's id is its name, so a create takes the row a
+		// deleted one of its name left, at the version after it.
+		version, held = current.Version+1, false
+	}
 	switch {
 	case ifVersion == 0 && held:
 		return 0, store.ErrVersionConflict
@@ -273,7 +279,7 @@ func (x desired) Put(ctx context.Context, obj store.Object, ifVersion int64) (in
 	}
 	now := time.Now().UTC()
 	row := cloneObject(obj)
-	row.Version = ifVersion + 1
+	row.Version = version
 	row.UpdatedAt = now
 	row.Sources = nil
 	if held {
