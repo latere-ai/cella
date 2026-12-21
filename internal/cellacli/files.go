@@ -100,10 +100,21 @@ func (c *invocation) upload(ctx context.Context, client *cellaclient.Client, sou
 		return usageError{err}
 	}
 	reader, writer := io.Pipe()
-	go func() { _ = writer.CloseWithError(archive(source, info, writer)) }()
-	defer func() { _ = reader.Close() }()
-	if err = client.ImportTar(ctx, destination.ref, destination.path, reader); err != nil {
+	links := make(chan []string, 1)
+	go func() {
+		skipped, err := archive(source, info, writer)
+		_ = writer.CloseWithError(err)
+		links <- skipped
+	}()
+	err = client.ImportTar(ctx, destination.ref, destination.path, reader)
+	_ = reader.Close()
+	if err != nil {
 		return err
+	}
+	for _, name := range <-links {
+		if _, err = fmt.Fprintf(c.Stderr, "cella: %s is a link and was not copied\n", name); err != nil {
+			return err
+		}
 	}
 	if c.json {
 		return writeValue(c.Stdout, map[string]any{"path": destination.path})
@@ -114,11 +125,17 @@ func (c *invocation) upload(ctx context.Context, client *cellaclient.Client, sou
 
 // archive writes one file or one tree as a tar stream, with the names
 // relative to the source's own parent, which is what extracting below a
-// destination directory means.
-func archive(source string, info os.FileInfo, w io.Writer) error {
+// destination directory means. A sandbox takes no link in an archive: the
+// links in the tree are left out and answered. A source that is a link itself
+// is what it points at.
+func archive(source string, info os.FileInfo, w io.Writer) (links []string, err error) {
 	tw := tar.NewWriter(w)
 	base := filepath.Dir(source)
 	walk := func(p string, entry os.FileInfo) error {
+		if entry.Mode()&fs.ModeSymlink != 0 {
+			links = append(links, p)
+			return nil
+		}
 		name, err := filepath.Rel(base, p)
 		if err != nil {
 			return err
@@ -146,12 +163,13 @@ func archive(source string, info os.FileInfo, w io.Writer) error {
 		return err
 	}
 	if !info.IsDir() {
-		if err := walk(source, info); err != nil {
-			return err
+		if err = walk(source, info); err != nil {
+			return nil, err
 		}
-		return tw.Close()
+		return nil, tw.Close()
 	}
-	err := filepath.WalkDir(source, func(p string, d fs.DirEntry, err error) error {
+	// The dot reads through a source that is a link to a directory.
+	err = filepath.WalkDir(source+string(filepath.Separator)+".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -162,9 +180,9 @@ func archive(source string, info os.FileInfo, w io.Writer) error {
 		return walk(p, entry)
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return tw.Close()
+	return links, tw.Close()
 }
 
 // extract writes an archive under a directory, refusing a name that would

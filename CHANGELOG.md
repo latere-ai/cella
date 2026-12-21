@@ -93,6 +93,9 @@ refused before it is pushed.
 - **`cella logs` exits 1 when the server could not finish the output.** The
   lines that came are written first, then the reason. In `client`, the
   reader `Logs` answers ends with a `*StreamError` in place of `io.EOF`.
+- **`cella cp` copies a folder that holds symbolic links.** The links
+  themselves are left out, since a sandbox takes none, and each is named on
+  standard error.
 
 ## v0.26.1 - 2026-12-12
 

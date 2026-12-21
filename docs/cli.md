@@ -149,6 +149,10 @@ cella files mv dev:/workspace/one.txt dev:/workspace/sub/one.txt
 cella files rm dev:/workspace/sub
 ```
 
+`cella cp` into a sandbox leaves out the symbolic links in the tree, such as
+those in `node_modules/.bin`, and names each one on standard error. A link
+given as the source itself is copied as what it points at.
+
 `cp` streams a whole tree as one archive in either direction and nothing is
 written to a temporary file on the way. `files` is one operation on one
 path, which is what you want when the tree is large and the change is

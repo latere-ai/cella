@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,6 +54,87 @@ func TestCopyCarriesATreeOutOfASandbox(t *testing.T) {
 	}
 	if seen := p.last(); seen.Query.Get("path") != "/workspace" {
 		t.Errorf("the export named %q", seen.Query.Get("path"))
+	}
+}
+
+// TestCopyLeavesLinksOut: a sandbox takes no link, so a tree arrives without
+// its links and the command names each. A source that is a link is what it
+// points at.
+func TestCopyLeavesLinksOut(t *testing.T) {
+	dir := t.TempDir()
+	tree := filepath.Join(dir, "proj")
+	for _, name := range []string{"a.txt", "bin/run.sh"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(tree, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(tree, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	links := map[string]string{
+		filepath.Join(tree, "file-link"):       "a.txt",
+		filepath.Join(tree, "bin", "dir-link"): "..",
+		filepath.Join(tree, "nowhere"):         "missing",
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, target := range map[string]string{"tree-link": "proj", "text-link": "proj/a.txt"} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := newPlane(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	entries := func() map[string]string {
+		sent := map[string]string{}
+		for tr := tar.NewReader(strings.NewReader(p.last().Body)); ; {
+			h, err := tr.Next()
+			if errors.Is(err, io.EOF) {
+				return sent
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sent[h.Name] = string(h.Typeflag) + string(body)
+		}
+	}
+	for source, want := range map[string]map[string]string{
+		"proj": {
+			"proj/": "5", "proj/a.txt": "0a.txt", "proj/bin/": "5", "proj/bin/run.sh": "0bin/run.sh",
+		},
+		"tree-link": {
+			"tree-link/": "5", "tree-link/a.txt": "0a.txt", "tree-link/bin/": "5", "tree-link/bin/run.sh": "0bin/run.sh",
+		},
+		"text-link": {"text-link": "0a.txt"},
+	} {
+		got := p.run(t, "", "cp", filepath.Join(dir, source), "dev:/workspace")
+		if got.code != 0 {
+			t.Errorf("cp %s exited %d: %q", source, got.code, got.stderr)
+		}
+		if sent := entries(); !maps.Equal(sent, want) {
+			t.Errorf("cp %s sent %v, want %v", source, sent, want)
+		}
+		named := strings.Count(got.stderr, "is a link and was not copied")
+		if source == "text-link" {
+			if named != 0 {
+				t.Errorf("cp of one file wrote %q", got.stderr)
+			}
+			continue
+		}
+		if named != len(links) {
+			t.Errorf("cp %s names %d links, want %d: %q", source, named, len(links), got.stderr)
+		}
+		for name := range links {
+			if name = strings.TrimPrefix(name, tree); !strings.Contains(got.stderr, filepath.Join(dir, source)+name+" ") {
+				t.Errorf("cp %s does not name %s: %q", source, name, got.stderr)
+			}
+		}
 	}
 }
 
