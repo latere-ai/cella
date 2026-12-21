@@ -138,6 +138,12 @@ func execute(ctx context.Context, d runtime.Driver, req Request, sink Sink) (Res
 	go func() { _, copyErr := io.Copy(stdout, session.Stdout()); done <- copyErr }()
 	go func() { _, copyErr := io.Copy(stderr, session.Stderr()); done <- copyErr }()
 	code, waitErr := session.Wait(ctx)
+	if waitErr != nil {
+		// The command did not end on its own, and one of its outputs may
+		// have no reader left, so the session is closed for the copies to
+		// end.
+		_ = session.Close()
+	}
 	copyErr := errors.Join(<-done, <-done)
 	_ = stdout.Close()
 	_ = stderr.Close()
