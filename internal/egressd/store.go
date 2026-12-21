@@ -83,19 +83,22 @@ func (s *store) Apply(m egress.Map) bool {
 }
 
 // Replace is the snapshot: after it the gateway holds exactly these maps and
-// no others, so a purge that arrived while the stream was down still lands.
+// no others, so a purge that arrived while the stream was down still lands. A
+// table the snapshot has as well is replaced and never missing, since a
+// request on an open connection can read it at any moment.
 func (s *store) Replace(maps []egress.Map) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, m := range s.maps {
-		s.dropTablesLocked(m)
-	}
+	held := s.maps
 	s.maps = make(map[string]egress.Map, len(maps))
 	s.byCredential = make(map[string]string, len(maps))
 	s.entries = make(map[string]map[string]*pkgegress.Map, len(maps))
 	s.resolvers = make(map[string]map[string]*resolver, len(maps))
 	for _, m := range maps {
 		s.setLocked(m)
+	}
+	for principal, m := range held {
+		s.dropTablesLocked(m, s.maps[principal])
 	}
 	// A snapshot is a stream made whole, which after a handoff is a writer
 	// that has seen none of this gateway's uses, so the next use of every
@@ -111,7 +114,7 @@ func (s *store) Remove(principal string) {
 	defer s.mu.Unlock()
 	if held, ok := s.maps[principal]; ok {
 		delete(s.byCredential, held.Credential)
-		s.dropTablesLocked(held)
+		s.dropTablesLocked(held, egress.Map{})
 	}
 	delete(s.maps, principal)
 	delete(s.entries, principal)
@@ -224,21 +227,20 @@ func entriesOn(m egress.Map, port int) []egress.Entry {
 // setTablesLocked writes one map's tables, then drops those its principal
 // had for a port the map no longer names.
 func (s *store) setTablesLocked(held, m egress.Map) {
-	tables := tablesOf(m)
-	for table, scoped := range tables {
+	for table, scoped := range tablesOf(m) {
 		s.registry.Set(table, s.substitutions(scoped))
 	}
-	for table := range tablesOf(held) {
-		if _, kept := tables[table]; !kept {
-			s.registry.Delete(table)
-		}
-	}
+	s.dropTablesLocked(held, m)
 }
 
-// dropTablesLocked removes every table of one map.
-func (s *store) dropTablesLocked(m egress.Map) {
-	for table := range tablesOf(m) {
-		s.registry.Delete(table)
+// dropTablesLocked removes the tables of a held map that the one in its place
+// does not have, which are all of them when there is none.
+func (s *store) dropTablesLocked(held, next egress.Map) {
+	kept := tablesOf(next)
+	for table := range tablesOf(held) {
+		if _, ok := kept[table]; !ok {
+			s.registry.Delete(table)
+		}
 	}
 }
 

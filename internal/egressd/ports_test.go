@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -116,6 +117,45 @@ func TestTheProxyDoorHoldsThePortScope(t *testing.T) {
 	apply(2, scoped, everywhere)
 	check("api.example.com:443", false)
 	check("api.example.com:8443", true)
+}
+
+// TestASnapshotKeepsTheTablesItHolds: a table that both the gateway and a
+// snapshot have is there at every moment of the snapshot, since a request on
+// an open connection can read it at any.
+func TestASnapshotKeepsTheTablesItHolds(t *testing.T) {
+	entry := bearerEntry(egress.MintPlaceholder(), "api.example.com")
+	entry.Ports = []int{443}
+	var snapshot []egress.Map
+	for i := range 50 {
+		snapshot = append(snapshot, egress.Map{
+			Principal: fmt.Sprintf("sandbox:sbx_%d", i), Version: 1, Credential: fmt.Sprintf("c%d", i),
+			Mode: v1.EgressOpen, Entries: []egress.Entry{entry},
+		})
+	}
+	last := tableOf(snapshot[len(snapshot)-1].Principal, 443)
+	s := newStore(nil)
+	s.Replace(snapshot)
+	// The engine holds the registry and reads it without the store's lock.
+	registry := s.Registry()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 100 {
+			s.Replace(snapshot)
+		}
+	}()
+	for {
+		if table, held := registry.Get(last); !held || !table.HostHasSecret("api.example.com") {
+			t.Error("a snapshot left a moment without the table")
+			break
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
+	<-done
 }
 
 // TestAPrincipalLeavesWithEveryTable: a purge and a snapshot take each table
