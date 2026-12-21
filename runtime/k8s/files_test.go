@@ -245,7 +245,7 @@ func TestFilesWhileStopped(t *testing.T) {
 	if want := objectName(id) + "-files-"; !strings.HasPrefix(ran, want) {
 		t.Fatalf("the transfer ran in %q, want a helper named %q", ran, want)
 	}
-	if left := h.helpers(t, id); len(left) != 0 {
+	if left := h.helpers(t.Context(), t, id); len(left) != 0 {
 		t.Fatalf("the helper survived the transfer: %v", left)
 	}
 	// The sandbox is still stopped: the helper was never its Pod.
@@ -306,15 +306,15 @@ func TestHelperPodReplacesOneLeftBehind(t *testing.T) {
 	if err := h.ExportTar(t.Context(), id, nil, io.Discard); err != nil {
 		t.Fatalf("ExportTar with a helper left behind: %v", err)
 	}
-	if left := h.helpers(t, id); len(left) != 0 {
+	if left := h.helpers(t.Context(), t, id); len(left) != 0 {
 		t.Fatalf("the helper survived: %v", left)
 	}
 }
 
 // helpers names the helper Pods the cluster holds for a sandbox.
-func (h *harness) helpers(t *testing.T, id string) []string {
+func (h *harness) helpers(ctx context.Context, t *testing.T, id string) []string {
 	t.Helper()
-	pods, err := h.cs.CoreV1().Pods(namespace).List(t.Context(), metav1.ListOptions{LabelSelector: labelHelper + "=" + id})
+	pods, err := h.cs.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelHelper + "=" + id})
 	if err != nil {
 		t.Error(err)
 		return nil
@@ -356,7 +356,7 @@ func TestDeleteTakesAHelperLeftBehind(t *testing.T) {
 	if helper < 0 || claim < 0 || helper > claim {
 		t.Errorf("the writes were %v; the helper goes before the claim it mounts", o.writes)
 	}
-	if left := h.helpers(t, id); len(left) != 0 {
+	if left := h.helpers(t.Context(), t, id); len(left) != 0 {
 		t.Errorf("the sandbox is deleted and %v still runs", left)
 	}
 }
@@ -373,7 +373,7 @@ func TestTransfersOfAStoppedSandboxTakeTurns(t *testing.T) {
 	var mu sync.Mutex
 	var pods []string
 	began, proceed := make(chan struct{}), make(chan struct{})
-	h.exec.handle = func(_ context.Context, c execCall, _ io.Reader, _, _ io.Writer) error {
+	h.exec.handle = func(ctx context.Context, c execCall, _ io.Reader, _, _ io.Writer) error {
 		mu.Lock()
 		pods = append(pods, c.pod)
 		first := len(pods) == 1
@@ -382,7 +382,7 @@ func TestTransfersOfAStoppedSandboxTakeTurns(t *testing.T) {
 			close(began)
 			<-proceed
 		}
-		if left := h.helpers(t, id); !slices.Equal(left, []string{c.pod}) {
+		if left := h.helpers(ctx, t, id); !slices.Equal(left, []string{c.pod}) {
 			t.Errorf("the cluster holds the helpers %v while a transfer runs in %s", left, c.pod)
 		}
 		return nil
@@ -407,7 +407,7 @@ func TestTransfersOfAStoppedSandboxTakeTurns(t *testing.T) {
 	if len(pods) != 2 || pods[0] == pods[1] {
 		t.Errorf("the transfers ran in %v, want a helper each", pods)
 	}
-	if left := h.helpers(t, id); len(left) != 0 {
+	if left := h.helpers(t.Context(), t, id); len(left) != 0 {
 		t.Errorf("the helpers %v outlived their transfers", left)
 	}
 	if len(h.turns) != 0 {
@@ -508,7 +508,7 @@ func TestFilesWhileStarting(t *testing.T) {
 	if n := h.exec.count(); n != 0 {
 		t.Fatalf("a starting sandbox ran %d commands: %+v", n, h.exec.ran())
 	}
-	if left := h.helpers(t, id); len(left) != 0 {
+	if left := h.helpers(t.Context(), t, id); len(left) != 0 {
 		t.Fatalf("a starting sandbox got a helper Pod: %v", left)
 	}
 }
@@ -526,7 +526,7 @@ func TestHelperPodThatNeverStarts(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ImagePullBackOff") {
 		t.Fatalf("ExportTar = %v, want the helper's own state", err)
 	}
-	if left := h.helpers(t, id); len(left) != 0 {
+	if left := h.helpers(t.Context(), t, id); len(left) != 0 {
 		t.Fatalf("a helper that never started was left behind: %v", left)
 	}
 }

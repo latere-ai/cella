@@ -40,9 +40,11 @@ func prewarm(t *testing.T, h *harness, id string) driver.State {
 	return state
 }
 
-// onThisHost runs a container's commands on this computer, with the
-// environment its Pod started with and the paths of the container under dir.
+// onThisHost runs the commands of a sandbox's present container on this
+// computer, with the environment its Pod started with and the paths of the
+// container under dir.
 func (h *harness) onThisHost(t *testing.T, id, dir string) {
+	started := h.envOf(t, h.podOf(t, id))
 	h.exec.handle = func(ctx context.Context, c execCall, stdin io.Reader, stdout, stderr io.Writer) error {
 		argv := slices.Clone(c.argv)
 		for i, arg := range argv {
@@ -55,7 +57,7 @@ func (h *harness) onThisHost(t *testing.T, id, dir string) {
 		}
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
-		for name, value := range h.envOf(t, h.podOf(t, id)) {
+		for name, value := range started {
 			cmd.Env = append(cmd.Env, name+"="+value)
 		}
 		cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -152,9 +154,7 @@ func TestAnAdoptedSandboxCommandsReachTheGateway(t *testing.T) {
 	if err := h.Start(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(dir, path.Base(gatewayFile))); err != nil {
-		t.Fatal(err)
-	}
+	h.onThisHost(t, id, t.TempDir())
 	holds("a command after a start", command(nil))
 	if argv := h.exec.last().argv; slices.Contains(argv, gatewayFile) {
 		t.Errorf("a command after a start reads %q", argv)
