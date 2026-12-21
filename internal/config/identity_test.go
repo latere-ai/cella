@@ -297,3 +297,45 @@ func TestTrustedProxiesAreCIDRRanges(t *testing.T) {
 		}
 	}
 }
+
+// TestLoopbackIsOneRule: every variable that takes an http:// URL reads the
+// same hosts as this machine: localhost, the whole of 127.0.0.0/8, and ::1.
+func TestLoopbackIsOneRule(t *testing.T) {
+	load := func(vars map[string]string) error {
+		_, err := Load(env(identity(t, vars)))
+		return err
+	}
+	for name, read := range map[string]func(url string) error{
+		"CELLA_OIDC_ISSUERS": func(url string) error { return load(map[string]string{"CELLA_OIDC_ISSUERS": url}) },
+		"CELLA_AUTHORIZER_URL": func(url string) error {
+			return load(map[string]string{"CELLA_AUTHORIZER_URL": url, "CELLA_AUTHORIZER_TOKEN": "t"})
+		},
+		"CELLA_ADMISSION_URL": func(url string) error {
+			return load(map[string]string{"CELLA_ADMISSION_URL": url, "CELLA_ADMISSION_TOKEN": "t"})
+		},
+		"CELLA_EVENTS_URL": func(url string) error {
+			return load(map[string]string{"CELLA_EVENTS_URL": url, "CELLA_EVENTS_SECRET": "s"})
+		},
+		"the worker's CELLA_URL": func(url string) error {
+			_, err := LoadWorker(workerEnv(map[string]string{"CELLA_URL": url}))
+			return err
+		},
+		"the gateway's CELLA_URL": func(url string) error {
+			_, err := LoadEgress(egressEnv(map[string]string{"CELLA_URL": url}))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, host := range []string{"localhost", "127.0.0.1", "127.0.0.2", "[::1]"} {
+				if err := read("http://" + host + ":9000"); err != nil {
+					t.Errorf("http on %s was refused: %v", host, err)
+				}
+			}
+			for _, host := range []string{"192.0.2.1", "127.0.0.1.example.com", "[2001:db8::1]"} {
+				if err := read("http://" + host + ":9000"); err == nil {
+					t.Errorf("http on %s was accepted", host)
+				}
+			}
+		})
+	}
+}

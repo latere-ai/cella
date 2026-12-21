@@ -913,3 +913,23 @@ func TestAHeldCallOutlivesTheFirstByteDeadline(t *testing.T) {
 		t.Errorf("a read of a silent server answered %v, want it unreachable", err)
 	}
 }
+
+// TestAPlaintextAddressIsLoopback: an http:// address is taken without the
+// consent where it names this machine, by name or by any of its loopback
+// addresses, and nowhere else.
+func TestAPlaintextAddressIsLoopback(t *testing.T) {
+	open := func(host string) error {
+		_, err := client.New(client.Config{URL: "http://" + host + ":8080", Token: client.StaticToken("t")})
+		return err
+	}
+	for _, host := range []string{"localhost", "127.0.0.1", "127.0.0.2", "[::1]"} {
+		if err := open(host); err != nil {
+			t.Errorf("http on %s was refused: %v", host, err)
+		}
+	}
+	for _, host := range []string{"192.0.2.1", "127.0.0.1.example.com", "[2001:db8::1]"} {
+		if err := open(host); err == nil {
+			t.Errorf("http on %s was accepted", host)
+		}
+	}
+}

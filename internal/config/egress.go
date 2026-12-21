@@ -132,17 +132,13 @@ func checkControlPlaneURL(raw string, insecure bool) error {
 	case "https":
 		return nil
 	case "http":
-		if insecure || isLoopbackHost(u.Hostname()) {
+		if insecure || isLoopback(u) {
 			return nil
 		}
 		return errors.New("is http:// on a host that is not loopback; the environment key would travel in the clear, and CELLA_INSECURE_CONTROL_PLANE=1 is the explicit consent")
 	default:
 		return fmt.Errorf("has the scheme %q; the control plane is reached over http or https", u.Scheme)
 	}
-}
-
-func isLoopbackHost(host string) bool {
-	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // loadEgressGateway reads the control plane's half. It never fails on an

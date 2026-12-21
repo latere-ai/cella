@@ -5,7 +5,6 @@ package config
 
 import (
 	"fmt"
-	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -100,25 +99,11 @@ func checkSink(raw, insecure string) string {
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return "CELLA_EVENTS_URL must be an http:// or https:// URL naming a host"
 	}
-	if parsed.Scheme == "https" || loopback(parsed.Host) {
+	if parsed.Scheme == "https" || isLoopback(parsed) {
 		return ""
 	}
 	if admitted, _ := strconv.ParseBool(strings.TrimSpace(insecure)); admitted {
 		return ""
 	}
 	return "CELLA_EVENTS_URL is http:// on a host that is not loopback; use https:// or set CELLA_EVENTS_INSECURE_SINK=1"
-}
-
-// loopback reports whether a host:port names this machine, which is where an
-// unencrypted sink is nobody else's to read.
-func loopback(host string) bool {
-	name := host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		name = h
-	}
-	if name == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(strings.Trim(name, "[]"))
-	return ip != nil && ip.IsLoopback()
 }

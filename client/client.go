@@ -138,9 +138,10 @@ func (c *Client) held() *Client {
 
 // isLoopbackHost mirrors the rule the worker and the gateway hold their own
 // CELLA_URL to (internal/config.checkControlPlaneURL): loopback is the one
-// address an operator reaches without consenting to plaintext.
+// place an operator reaches without consenting to plaintext.
 func isLoopbackHost(host string) bool {
-	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
 }
 
 // transport is the package's own: it reads no proxy and no trust-store
