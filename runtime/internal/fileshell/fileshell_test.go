@@ -5,6 +5,7 @@ package fileshell
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	driver "latere.ai/x/cella/runtime"
 )
@@ -135,12 +137,50 @@ func TestClassifyAnswersOnePerExit(t *testing.T) {
 	}
 }
 
-func TestSizeReadsTheStagedCount(t *testing.T) {
-	if n, err := Size("42"); n != 42 || err != nil {
-		t.Errorf("Size = %d, %v", n, err)
+// TestStoredHoldsTheCountToTheBody: the size a staged write printed is
+// answered when it is what the body handed over, and refused when it is not,
+// when nothing was printed and when the body itself failed.
+func TestStoredHoldsTheCountToTheBody(t *testing.T) {
+	sent := func(r io.Reader) *Body {
+		b := NewBody(r)
+		_, _ = io.Copy(io.Discard, b)
+		return b
 	}
-	if _, err := Size("  "); err == nil {
+	if n, err := sent(strings.NewReader("hello")).Stored("5"); n != 5 || err != nil {
+		t.Errorf("a whole body = %d, %v", n, err)
+	}
+	if n, err := sent(nil).Stored(" 0\n"); n != 0 || err != nil {
+		t.Errorf("an empty body = %d, %v", n, err)
+	}
+	if _, err := sent(strings.NewReader("hello")).Stored("3"); err == nil {
+		t.Error("a body the container holds part of was reported whole")
+	}
+	if _, err := sent(strings.NewReader("")).Stored("  "); err == nil {
 		t.Error("a staged write that printed nothing reported a count")
+	}
+	failure := errors.New("the client left")
+	if _, err := sent(io.MultiReader(strings.NewReader("half"), iotest.ErrReader(failure))).Stored("4"); !errors.Is(err, failure) {
+		t.Errorf("a body that failed part way answered %v", err)
+	}
+}
+
+// TestAWriteThatDoesNotFitFails: a body the disk has no room for fails the
+// write, bounded or not, and leaves nothing staged. A limit on a file's size
+// stands in for the full disk.
+func TestAWriteThatDoesNotFitFails(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, bound := range map[string]int64{"bounded": 1 << 20, "unbounded": 0} {
+		staged := Staged(filepath.Join(root, "report.csv"), name)
+		limited := append([]string{Shell, "-c", `trap '' XFSZ; ulimit -f 2; exec "$@"`, "_"}, WriteBody(root, staged, bound)...)
+		if out, code := shell(t, limited, strings.Repeat("n", 200<<10)); code != 1 || out != "" {
+			t.Errorf("a %s write past the disk exited %d and printed %q, want exit 1 and nothing", name, code, out)
+		}
+		if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a %s write past the disk left what it staged: %v", name, err)
+		}
 	}
 }
 
@@ -272,7 +312,7 @@ func TestProgramsAgainstAFilesystem(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("a body at the bound exited %d", code)
 		}
-		if n, err := Size(out); n != 4 || err != nil {
+		if n, err := size(out); n != 4 || err != nil {
 			t.Fatalf("the staged write reported %d: %v", n, err)
 		}
 		// Nothing is committed until the second program runs.

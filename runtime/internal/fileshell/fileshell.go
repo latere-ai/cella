@@ -127,13 +127,14 @@ mv -f -- "$2" "$3"`
 	// writeBodyProgram stages the body beside its destination and prints the
 	// bytes it holds. Nothing is committed here: the caller's own copy may
 	// still fail, and a body that ended early must leave the previous file
-	// where it is. $2 is the staged name, $3 one byte past the bound or 0,
-	// and $4 the bound or 0.
+	// where it is. A body that does not fit is dropped and fails the write.
+	// $2 is the staged name, $3 one byte past the bound or 0, and $4 the
+	// bound or 0.
 	writeBodyProgram = preamble + `contain "$root" "$2" 0
 parent="${2%/*}"
 [ -n "$parent" ] || parent=/
 mkdir -p -- "$parent" || exit 12
-if [ "$3" -gt 0 ]; then head -c "$3" > "$2"; else cat > "$2"; fi
+if [ "$3" -gt 0 ]; then head -c "$3" > "$2"; else cat > "$2"; fi || { rm -f -- "$2"; exit 1; }
 size=$(wc -c < "$2")
 size=$((size))
 if [ "$4" -gt 0 ] && [ "$size" -gt "$4" ]; then rm -f -- "$2"; exit 13; fi
@@ -226,8 +227,8 @@ func Classify(code int, path, diagnostic string) error {
 	return fmt.Errorf("file operation on %s exited %d", path, code)
 }
 
-// Size reads the byte count a staged write printed.
-func Size(out string) (int64, error) {
+// size reads the byte count a staged write printed.
+func size(out string) (int64, error) {
 	n, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("the staged write reported %q, not a byte count", out)
@@ -302,13 +303,14 @@ func One(out, path string) (driver.FileInfo, error) {
 	return entry, nil
 }
 
-// Body is a write's body on its way into the container. It keeps the reason
-// the body ended, which the copy into the container does not report back. The
-// copy runs on the transport's goroutine, so the reason crosses one and is
-// guarded.
+// Body is a write's body on its way into the container. It keeps the bytes it
+// handed over and the reason it ended, which the copy into the container does
+// not report back. The copy runs on the transport's goroutine, so both cross
+// one and are guarded.
 type Body struct {
-	r  io.Reader
-	mu sync.Mutex
+	r    io.Reader
+	mu   sync.Mutex
+	sent int64
 	// failure is why the body ended, if it did not end of its own accord.
 	failure error
 }
@@ -323,17 +325,31 @@ func NewBody(r io.Reader) *Body {
 
 func (b *Body) Read(p []byte) (int, error) {
 	n, err := b.r.Read(p)
+	b.mu.Lock()
+	b.sent += int64(n)
 	if err != nil && err != io.EOF {
-		b.mu.Lock()
 		b.failure = err
-		b.mu.Unlock()
 	}
+	b.mu.Unlock()
 	return n, err
 }
 
-// Err is why the body ended, read once the copy of it has finished.
-func (b *Body) Err() error {
+// Stored is the size of a staged body, from what WriteBody's program printed
+// once the copy of the body has finished. It fails when the body did not end
+// of its own accord, and when the container holds another number of bytes
+// than were sent, so a write is committed whole or not at all.
+func (b *Body) Stored(out string) (int64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.failure
+	if b.failure != nil {
+		return 0, b.failure
+	}
+	n, err := size(out)
+	if err != nil {
+		return 0, err
+	}
+	if n != b.sent {
+		return 0, fmt.Errorf("the staged write holds %d of the %d bytes sent", n, b.sent)
+	}
+	return n, nil
 }

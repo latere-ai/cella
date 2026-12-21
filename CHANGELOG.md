@@ -24,6 +24,9 @@ refused before it is pushed.
 - **A line of the `shell` package ends, with status 1, when your `FS`
   refuses to write a redirection's file.** In `cat a > b && rm a`, a
   refused write of `b` leaves `a` in place.
+- **A file written into a container whose disk is full fails and leaves the
+  previous file whole**, on Kubernetes and podman. The write was reported
+  as done and the file held only the part that fit.
 
 ## v0.26.1 - 2026-12-12
 

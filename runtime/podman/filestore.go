@@ -123,14 +123,10 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	staged := fileshell.Staged(req.Path, rand.Text())
 	body := fileshell.NewBody(req.Body)
 	out, err := d.run(ctx, id, fileshell.WriteBody(root, staged, req.MaxBytes), body, req.Path)
+	var n int64
 	if err == nil {
-		err = body.Err()
+		n, err = body.Stored(out)
 	}
-	if err != nil {
-		d.discard(ctx, id, root, staged)
-		return 0, err
-	}
-	n, err := fileshell.Size(out)
 	if err != nil {
 		d.discard(ctx, id, root, staged)
 		return 0, err

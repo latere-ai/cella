@@ -209,6 +209,16 @@ func TestFileStoreCommitsAWriteOnlyOnceTheBodyIsWhole(t *testing.T) {
 		}
 	}
 
+	// Neither does a sandbox that holds less than was sent.
+	short, dShort := filesFake(t)
+	short.run = func([]string, []string, string) fakeExecResult { return fakeExecResult{stdout: "3"} }
+	if n, err := dShort.Write(t.Context(), "sbx_a", driver.WriteRequest{Path: p, Body: strings.NewReader("hello")}); err == nil {
+		t.Fatalf("a write that kept 3 bytes of 5 reported %d and no error", n)
+	}
+	if sent := short.sessions(); len(sent) != 2 || !isProgram(sent[1].cmd, fileshell.Discard(workspace, "s")) {
+		t.Fatalf("a cut write ran %d sessions, want the staged write and a discard", len(sent))
+	}
+
 	// A body that ended early leaves nothing staged and commits nothing.
 	f3, d3 := filesFake(t)
 	f3.run = func([]string, []string, string) fakeExecResult { return fakeExecResult{stdout: "4"} }

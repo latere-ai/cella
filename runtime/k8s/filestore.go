@@ -105,12 +105,9 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	staged := fileshell.Staged(req.Path, rand.Text())
 	body := fileshell.NewBody(req.Body)
 	out, err := session.run(ctx, fileshell.WriteBody(session.root, staged, req.MaxBytes), body, req.Path)
-	if err == nil {
-		err = body.Err()
-	}
 	var n int64
 	if err == nil {
-		n, err = fileshell.Size(out)
+		n, err = body.Stored(out)
 	}
 	if err == nil {
 		_, err = session.run(ctx, fileshell.Commit(session.root, staged, req.Path, mode), nil, req.Path)

@@ -216,6 +216,22 @@ func TestFileStoreCommitsAWriteOnlyOnceTheBodyIsWhole(t *testing.T) {
 		t.Fatalf("the write ran in two containers: %q and %q", h.exec.calls[0].pod, h.exec.calls[1].pod)
 	}
 
+	// A container that holds less than was sent commits nothing either.
+	h.exec.calls = nil
+	h.exec.handle = func(_ context.Context, _ execCall, stdin io.Reader, stdout, _ io.Writer) error {
+		if stdin != nil {
+			_, _ = io.Copy(io.Discard, stdin)
+			_, _ = io.WriteString(stdout, "3")
+		}
+		return nil
+	}
+	if n, err = h.Write(t.Context(), id, driver.WriteRequest{Path: p, Body: strings.NewReader("hello")}); err == nil {
+		t.Fatalf("a write that kept 3 bytes of 5 reported %d and no error", n)
+	}
+	if sent = h.programs(); len(sent) != 2 || !slices.Equal(sent[1], fileshell.Discard(workspace, sent[0][5])) {
+		t.Fatalf("a cut write sent %q, want the staged write and a discard", sent)
+	}
+
 	// A body that ends early commits nothing and leaves nothing staged.
 	h.exec.calls = nil
 	h.exec.handle = func(_ context.Context, _ execCall, stdin io.Reader, _, _ io.Writer) error {
