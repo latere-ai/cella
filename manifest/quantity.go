@@ -53,6 +53,11 @@ func ParseQuantity(q v1.Quantity) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("quantity %q is out of range", string(q))
 	}
+	// Zero is zero at every scale. The scaling below ends by overflow or by a
+	// digit it cannot drop, and a zero reaches neither.
+	if value == 0 {
+		return 0, nil
+	}
 	// The binary factor is applied first so a fractional binary quantity such
 	// as 0.0005Ki, which is whole in milli-units, is not refused as too fine.
 	if value, err = shiftLeft(value, 10*bin); err != nil {

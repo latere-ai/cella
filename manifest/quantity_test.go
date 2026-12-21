@@ -4,7 +4,9 @@
 package manifest
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	v1 "latere.ai/x/cella/manifest/v1"
 )
@@ -48,6 +50,29 @@ func TestParseQuantity(t *testing.T) {
 	for _, in := range []v1.Quantity{"", " ", "abc", "1.5.2", "1.", ".", "m", "Gi", "1 2", "5Zi", "2i", "1e", "1e1.5", "1n", "1u", "0.0001", "1.5e-3", "1e9999", "2Ei", "1E", "99999999999999999999"} {
 		if got, err := ParseQuantity(in); err == nil {
 			t.Errorf("ParseQuantity(%q) = %d, want an error", in, got)
+		}
+	}
+}
+
+// TestParseQuantityOfZeroIgnoresItsExponent: zero at any scale is zero, and it
+// is answered at once however large the exponent is.
+func TestParseQuantityOfZeroIgnoresItsExponent(t *testing.T) {
+	for _, in := range []v1.Quantity{"0e3", "0e-9", "-0e9", "0e9000000000000000000", "0.00e-9000000000000000000"} {
+		answered := make(chan error, 1)
+		go func() {
+			got, err := ParseQuantity(in)
+			if err == nil && got != 0 {
+				err = fmt.Errorf("got %d", got)
+			}
+			answered <- err
+		}()
+		select {
+		case err := <-answered:
+			if err != nil {
+				t.Errorf("ParseQuantity(%q): %v, want 0", in, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("ParseQuantity(%q) has not answered after 5s", in)
 		}
 	}
 }
