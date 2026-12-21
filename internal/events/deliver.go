@@ -244,6 +244,9 @@ func (d *Deliverer) deliver(ctx context.Context, p Pending, now time.Time) {
 		// discard every record emitted during a botched rotation, so the
 		// record is held and the fault is made loud.
 		d.retry(ctx, p, now, "the sink refused the signature; CELLA_EVENTS_SECRET and the sink's disagree", true)
+	case resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests:
+		// These two are about the moment and not about the bytes.
+		d.retry(ctx, p, now, fmt.Sprintf("the sink answered %d", resp.StatusCode), false)
 	case resp.StatusCode >= 400 && resp.StatusCode < 500:
 		d.drop(ctx, p, now, fmt.Sprintf("the sink refused the record with %d", resp.StatusCode))
 	default:

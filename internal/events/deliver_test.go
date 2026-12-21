@@ -6,6 +6,7 @@ package events_test
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -321,8 +322,9 @@ func TestDeliveryRetries(t *testing.T) {
 }
 
 // TestDropRules: a 400 drops at once, a 401 is held because the two ends
-// disagree about the secret rather than about the bytes, and a record past
-// the retry window is dropped and counted.
+// disagree about the secret rather than about the bytes, a 408 and a 429 are
+// held because they say nothing about the bytes either, and a record past the
+// retry window is dropped and counted.
 func TestDropRules(t *testing.T) {
 	t.Run("a refused record drops at once", func(t *testing.T) {
 		_, j := journal(t)
@@ -369,6 +371,27 @@ func TestDropRules(t *testing.T) {
 			t.Fatalf("the repaired sink took %v", got)
 		}
 	})
+	for _, status := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests} {
+		t.Run(fmt.Sprintf("a %d is held, not dropped", status), func(t *testing.T) {
+			_, j := journal(t)
+			c := &clock{now: time.Now().UTC()}
+			s := newSink(t, c, "secret")
+			write(t, j, c.now, "sbx_a", events.TypeCreated)
+			d := deliverer(t, j, s, c, true)
+			s.answer("sbx_a", status)
+			if _, err := d.Pass(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if stats := d.Stats(); stats.Dropped != 0 || stats.Deferred != 1 {
+				t.Fatalf("the counts are %+v, want the record deferred", stats)
+			}
+			c.advance(events.MaxBackoff)
+			drain(t, d)
+			if got := s.types(); len(got) != 1 {
+				t.Errorf("the sink took %v once it answered again", got)
+			}
+		})
+	}
 	t.Run("a record past the window drops", func(t *testing.T) {
 		_, j := journal(t)
 		c := &clock{now: time.Now().UTC()}
