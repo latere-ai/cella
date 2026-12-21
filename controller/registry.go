@@ -158,12 +158,3 @@ func (c *Controller) poolOf(environment string) (v1.PoolSpec, int) {
 	}
 	return v1.PoolSpec{}, 0
 }
-
-// setDriver puts one environment's driver in the registry, replacing what it
-// held. It is the registry's write half: the apply of an environment builds a
-// driver for it, and a delete drops one.
-func (c *Controller) setDriver(environment string, d driver.Driver) {
-	c.envMu.Lock()
-	defer c.envMu.Unlock()
-	c.drivers[environment] = d
-}

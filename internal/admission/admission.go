@@ -117,9 +117,6 @@ func New(o Options) (*Client, error) {
 	return c, nil
 }
 
-// URL is the endpoint the client asks.
-func (c *Client) URL() string { return c.url }
-
 // noRedirect hands a 3xx back as the answer instead of following it. A
 // redirect is a second request carrying the manifest and the bearer to an
 // address the operator did not configure, which is both the retry this

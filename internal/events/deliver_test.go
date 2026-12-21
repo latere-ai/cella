@@ -168,22 +168,56 @@ func write(t *testing.T, j events.Journal, at time.Time, object string, kind eve
 	}
 }
 
-// deliverer builds one over a journal and a sink.
-func deliverer(t *testing.T, j events.Journal, s *sink, c *clock, held bool) *events.Deliverer {
+// counted is a deliverer and what it reported of each attempt.
+type counted struct {
+	*events.Deliverer
+	rec *deliveryRecorder
+}
+
+// counts is how many records the sink took, how many were dropped, and how
+// many attempts were deferred.
+type counts struct{ Delivered, Dropped, Deferred int }
+
+func (d counted) Stats() counts {
+	outcomes, _, _ := d.rec.read()
+	var out counts
+	for _, outcome := range outcomes {
+		switch outcome {
+		case events.MetricAcknowledged:
+			out.Delivered++
+		case events.MetricDropped:
+			out.Dropped++
+		case events.MetricDeferred:
+			out.Deferred++
+		}
+	}
+	return out
+}
+
+// count builds a deliverer that counts.
+func count(t *testing.T, o events.DelivererOptions) counted {
 	t.Helper()
-	d, err := events.NewDeliverer(events.DelivererOptions{
-		Journal: j, Lease: lease{held}, URL: s.server.URL, Secrets: s.secrets,
-		Clock: c, Log: slog.New(slog.DiscardHandler),
-	})
+	rec := &deliveryRecorder{}
+	o.Metrics = rec
+	d, err := events.NewDeliverer(o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return d
+	return counted{Deliverer: d, rec: rec}
+}
+
+// deliverer builds one over a journal and a sink.
+func deliverer(t *testing.T, j events.Journal, s *sink, c *clock, held bool) counted {
+	t.Helper()
+	return count(t, events.DelivererOptions{
+		Journal: j, Lease: lease{held}, URL: s.server.URL, Secrets: s.secrets,
+		Clock: c, Log: slog.New(slog.DiscardHandler),
+	})
 }
 
 // drain runs passes until nothing more moves or the bound is reached, so a
 // test states the outcome rather than the number of rounds.
-func drain(t *testing.T, d *events.Deliverer) {
+func drain(t *testing.T, d counted) {
 	t.Helper()
 	for range 20 {
 		moved, err := d.Pass(t.Context())
@@ -347,13 +381,10 @@ func TestDropRules(t *testing.T) {
 		c := &clock{now: time.Now().UTC()}
 		s := newSink(t, c, "the sink's secret")
 		write(t, j, c.now, "sbx_a", events.TypeCreated)
-		d, err := events.NewDeliverer(events.DelivererOptions{
+		d := count(t, events.DelivererOptions{
 			Journal: j, Lease: lease{true}, URL: s.server.URL,
 			Secrets: []string{"the core's secret"}, Clock: c, Log: slog.New(slog.DiscardHandler),
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
 		for range 3 {
 			if _, err := d.Pass(t.Context()); err != nil {
 				t.Fatal(err)
@@ -398,13 +429,10 @@ func TestDropRules(t *testing.T) {
 		s := newSink(t, c, "secret")
 		write(t, j, c.now, "sbx_a", events.TypeCreated)
 		write(t, j, c.now, "sbx_a", events.TypeStarted)
-		d, err := events.NewDeliverer(events.DelivererOptions{
+		d := count(t, events.DelivererOptions{
 			Journal: j, Lease: lease{true}, URL: s.server.URL, Secrets: s.secrets,
 			RetryWindow: time.Hour, Clock: c, Log: slog.New(slog.DiscardHandler),
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
 		s.failNext("sbx_a", 1)
 		if _, err := d.Pass(t.Context()); err != nil {
 			t.Fatal(err)

@@ -60,8 +60,7 @@ func measured(t *testing.T, j events.Journal, s *sink, c *clock, held bool, rec 
 }
 
 // TestDeliveryOutcomesAreCounted is design 017's delivery counter: one count
-// per attempt, under the outcome the attempt reached, beside the counts the
-// deliverer already keeps for Stats.
+// per attempt, under the outcome the attempt reached.
 func TestDeliveryOutcomesAreCounted(t *testing.T) {
 	c := &clock{now: time.Now().UTC()}
 	s := newSink(t, c, "secret")
@@ -90,12 +89,6 @@ func TestDeliveryOutcomesAreCounted(t *testing.T) {
 	}
 	if !slices.Equal(leases, [][2]any{{events.MetricLeaseJournal, true}}) {
 		t.Errorf("the pass reported %v, want the journal lease held", leases)
-	}
-	// The counts design 042 keeps and design 017's counter agree, because
-	// they are incremented on the same three lines.
-	stats := d.Stats()
-	if stats.Delivered != 1 || stats.Deferred != 1 || stats.Dropped != 1 {
-		t.Errorf("Stats reads %+v, want one of each", stats)
 	}
 }
 
@@ -148,10 +141,18 @@ func TestNoRecorderDeliversTheSame(t *testing.T) {
 	s := newSink(t, c, "secret")
 	st, j := journal(t)
 	defer func() { _ = st.Close() }()
-	d := deliverer(t, j, s, c, true)
+	d, err := events.NewDeliverer(events.DelivererOptions{
+		Journal: j, Lease: lease{true}, URL: s.server.URL, Secrets: s.secrets,
+		Clock: c, Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(t, j, c.Now(), "sbx_plain", events.TypeCreated)
-	drain(t, d)
-	if got := d.Stats(); got.Delivered != 1 {
-		t.Errorf("Stats reads %+v, want one delivered", got)
+	if moved, err := d.Pass(t.Context()); err != nil || moved != 1 {
+		t.Fatalf("the pass moved %d: %v", moved, err)
+	}
+	if got := s.types(); len(got) != 1 {
+		t.Errorf("the sink took %v, want the one record", got)
 	}
 }

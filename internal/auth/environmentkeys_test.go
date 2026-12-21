@@ -86,9 +86,6 @@ func TestEnvironmentKeysRecordAndList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if keys.TTL() != ttl {
-		t.Errorf("the key lifetime is %v, want %v", keys.TTL(), ttl)
-	}
 	token, err := keys.Mint(ctx, "eu-gpu", "https://issuer.example|ops", 0)
 	if err != nil {
 		t.Fatalf("the mint failed: %v", err)

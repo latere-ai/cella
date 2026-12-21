@@ -158,12 +158,9 @@ func TestDeliveryUsesTheWallClockByDefault(t *testing.T) {
 	s := newSink(t, c, "secret")
 	_, j := journal(t)
 	write(t, j, time.Now().UTC(), "sbx_a", events.TypeCreated)
-	d, err := events.NewDeliverer(events.DelivererOptions{
+	d := count(t, events.DelivererOptions{
 		Journal: j, Lease: lease{true}, URL: s.server.URL, Secrets: s.secrets,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := d.Pass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -181,13 +178,10 @@ func TestDeliveryDefersWhenTheSinkDoesNotAnswer(t *testing.T) {
 	closed.Close()
 	_, j := journal(t)
 	write(t, j, c.now, "sbx_a", events.TypeCreated)
-	d, err := events.NewDeliverer(events.DelivererOptions{
+	d := count(t, events.DelivererOptions{
 		Journal: j, Lease: lease{true}, URL: url, Secrets: []string{"secret"},
 		Clock: c, Log: slog.New(slog.DiscardHandler),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := d.Pass(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -331,18 +325,15 @@ func TestOutcomesThatCannotBeRecordedAreNotCounted(t *testing.T) {
 			}))
 			defer sink.Close()
 			// The journal accepts the read and refuses the write.
-			d, err := events.NewDeliverer(events.DelivererOptions{
+			d := count(t, events.DelivererOptions{
 				Journal: &halfRefusing{rows: []events.Pending{{Record: record}}},
 				Lease:   lease{true}, URL: sink.URL, Secrets: []string{"secret"},
 				Clock: c, Log: slog.New(slog.DiscardHandler),
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			if _, err := d.Pass(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			if stats := d.Stats(); stats != (events.Stats{}) {
+			if stats := d.Stats(); stats != (counts{}) {
 				t.Errorf("an outcome the journal refused counted %+v", stats)
 			}
 		})
@@ -382,13 +373,10 @@ func TestAnUnusableSinkURLDropsAtOnce(t *testing.T) {
 	c := &clock{now: time.Now().UTC()}
 	_, j := journal(t)
 	write(t, j, c.now, "sbx_a", events.TypeCreated)
-	d, err := events.NewDeliverer(events.DelivererOptions{
+	d := count(t, events.DelivererOptions{
 		Journal: j, Lease: lease{true}, URL: "https://sink.example/\x7f", Secrets: []string{"secret"},
 		Clock: c, Log: slog.New(slog.DiscardHandler),
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := d.Pass(t.Context()); err != nil {
 		t.Fatal(err)
 	}

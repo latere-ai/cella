@@ -19,11 +19,10 @@ import (
 
 // full builds a registry with every pull gauge wired, as cmd/cellad does.
 func full() *metrics.Registry {
-	return metrics.New(metrics.Options{
+	r := metrics.New(metrics.Options{
 		Environment: "default",
 		Driver:      "native",
 		Sandboxes:   func() map[string]int { return map[string]int{"Running": 2, "Stopped": 1} },
-		Gateways:    func() int { return 3 },
 		Pending:     func() (int, bool) { return 7, true },
 		Queues: func() []metrics.Series {
 			return []metrics.Series{{Labels: map[string]string{"environment": "default", "queue": "rollouts"}, Value: 4}}
@@ -44,6 +43,8 @@ func full() *metrics.Registry {
 			return []metrics.Series{{Labels: map[string]string{"environment": "default"}, Value: 2}}
 		},
 	})
+	r.WithGateways(func() int { return 3 })
+	return r
 }
 
 // exposition serves the registry once and returns what a scrape reads.

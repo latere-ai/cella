@@ -50,15 +50,6 @@ func TestStartSelectsTheOwnerPolicy(t *testing.T) {
 	if err := id.Authorizer.Check(t.Context()); err != nil {
 		t.Fatalf("the owner policy did not deny the probe: %v", err)
 	}
-	if got := id.Verifier.Issuers(); len(got) != 1 || got[0] != o.Issuers[0] {
-		t.Errorf("the verifier verifies for %q, want %q", got, o.Issuers)
-	}
-	if id.Verifier.Audience() != audience {
-		t.Errorf("the verifier accepts the audience %q", id.Verifier.Audience())
-	}
-	if got := id.Signer.KeyIDs(); len(got) != 1 || got[0] != id.Signer.KeyID() {
-		t.Errorf("the published kids are %q and the signing kid is %q", got, id.Signer.KeyID())
-	}
 
 	// An admin acts on another subject's object; a stranger does not.
 	d, err := id.Authorizer.Decide(t.Context(), caller(alice, "alice", nil), info,

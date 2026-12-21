@@ -40,8 +40,6 @@ type Options struct {
 	// Sandboxes counts desired sandboxes by phase. It reads the controller's
 	// cached index and never the driver.
 	Sandboxes func() map[string]int
-	// Gateways is how many gateways of the environment hold a sync stream.
-	Gateways func() int
 	// Pending is how many records the journal has not delivered, and false
 	// where the store could not answer. A scrape publishes no series rather
 	// than a zero, because a zero is what an alert reads as an empty queue.
@@ -162,8 +160,8 @@ func New(o Options) *Registry {
 
 // gauges registers the scrape-time callbacks. Each reads an index that is
 // already current: the controller's map of desired sandboxes and its
-// environment records, the hub's connection count, the journal's
-// undelivered count, and the two the loops pushed.
+// environment records, the journal's undelivered count, and the two the
+// loops pushed.
 func (r *Registry) gauges(o Options) {
 	if o.Sandboxes != nil {
 		r.reg.Gauge("cella_sandboxes", help["cella_sandboxes"], func() []pkgmetrics.LabeledValue {
@@ -176,14 +174,6 @@ func (r *Registry) gauges(o Options) {
 				})
 			}
 			return out
-		})
-	}
-	if o.Gateways != nil {
-		r.reg.Gauge("cella_gateways_connected", help["cella_gateways_connected"], func() []pkgmetrics.LabeledValue {
-			return []pkgmetrics.LabeledValue{{
-				Labels: map[string]string{"environment": r.environment},
-				Value:  float64(o.Gateways()),
-			}}
 		})
 	}
 	for name, read := range map[string]func() []Series{

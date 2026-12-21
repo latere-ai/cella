@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"latere.ai/x/pkg/otel"
@@ -78,17 +77,14 @@ type DelivererOptions struct {
 	Clock       Clock
 	Log         *slog.Logger
 	// Metrics is design 017's recorder. It is optional: with none delivery
-	// keeps only the counts Stats reports.
+	// counts nothing.
 	Metrics Metrics
 }
 
 // Deliverer takes records off the journal and posts them to the sink, in
 // sequence order per object, at least once.
 type Deliverer struct {
-	o         DelivererOptions
-	delivered atomic.Int64
-	dropped   atomic.Int64
-	deferred  atomic.Int64
+	o DelivererOptions
 }
 
 // NewDeliverer builds the loop. It refuses a configuration a start-up should
@@ -126,19 +122,6 @@ func NewDeliverer(o DelivererOptions) (*Deliverer, error) {
 		o.Metrics = nopMetrics{}
 	}
 	return &Deliverer{o: o}, nil
-}
-
-// Stats is what the deliverer counts, until the metric names of design 017
-// land: records the sink took, records dropped, and attempts deferred.
-type Stats struct {
-	Delivered int64
-	Dropped   int64
-	Deferred  int64
-}
-
-// Stats reports the counts.
-func (d *Deliverer) Stats() Stats {
-	return Stats{Delivered: d.delivered.Load(), Dropped: d.dropped.Load(), Deferred: d.deferred.Load()}
 }
 
 // Run delivers until the context ends. A pass that moved a full batch runs
@@ -235,7 +218,6 @@ func (d *Deliverer) deliver(ctx context.Context, p Pending, now time.Time) {
 				"event", p.Record.ID, "error", err)
 			return
 		}
-		d.delivered.Add(1)
 		d.o.Metrics.EventDelivered(MetricAcknowledged)
 	case resp.StatusCode == http.StatusUnauthorized:
 		// A 401 is the one 4xx that says nothing about these bytes: the two
@@ -274,7 +256,6 @@ func (d *Deliverer) retry(ctx context.Context, p Pending, now time.Time, why str
 			"event", p.Record.ID, "error", err)
 		return
 	}
-	d.deferred.Add(1)
 	d.o.Metrics.EventDelivered(MetricDeferred)
 }
 
@@ -288,7 +269,6 @@ func (d *Deliverer) drop(ctx context.Context, p Pending, at time.Time, why strin
 		d.o.Log.WarnContext(ctx, "the dropped event was not marked", "event", p.Record.ID, "error", err)
 		return
 	}
-	d.dropped.Add(1)
 	d.o.Metrics.EventDelivered(MetricDropped)
 }
 

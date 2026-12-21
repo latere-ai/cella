@@ -154,7 +154,6 @@ const DefaultFetchTimeout = 10 * time.Second
 // which is how a two-key rotation verifies both while the operator holds
 // the overlap.
 type Verifier struct {
-	audience    string
 	issuers     []string
 	validator   *jwt.Validator
 	localIssuer string
@@ -196,7 +195,7 @@ func NewVerifier(ctx context.Context, o VerifierOptions) (*Verifier, error) {
 	if timeout <= 0 {
 		timeout = DefaultFetchTimeout
 	}
-	v := &Verifier{audience: o.Audience, localIssuer: strings.TrimRight(o.LocalIssuer, "/"), revocations: o.Revocations}
+	v := &Verifier{localIssuer: strings.TrimRight(o.LocalIssuer, "/"), revocations: o.Revocations}
 	for _, raw := range o.Issuers {
 		iss := strings.TrimRight(raw, "/")
 		if slices.Contains(v.issuers, iss) {
@@ -271,21 +270,6 @@ func NewVerifier(ctx context.Context, o VerifierOptions) (*Verifier, error) {
 		})
 	}
 	return v, nil
-}
-
-// Issuers lists the issuers this verifier accepts, in configured order.
-func (v *Verifier) Issuers() []string { return append([]string(nil), v.issuers...) }
-
-// Audience is the aud a token must carry to be accepted.
-func (v *Verifier) Audience() string { return v.audience }
-
-// Authenticator is the listed issuers' validator behind the family's
-// authkit.Authenticator, which is the shape latere.ai/x/pkg/authkit's
-// conformance suite drives: one verified token, one identity, and no
-// call to an issuer beyond its discovery document and its key set. It
-// is the validator cellad runs, not a second one built for a test.
-func (v *Verifier) Authenticator() *jwt.Authenticator {
-	return jwt.NewAuthenticator(v.validator)
 }
 
 // Authenticate reads the bearer of a request and verifies it. A request

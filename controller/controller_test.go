@@ -373,6 +373,13 @@ func (d *recordingDriver) Create(ctx context.Context, spec driver.CreateSpec) (d
 	return d.Driver.Create(ctx, spec)
 }
 
+// setDriver replaces the driver of one environment.
+func (c *Controller) setDriver(environment string, d driver.Driver) {
+	c.envMu.Lock()
+	defer c.envMu.Unlock()
+	c.drivers[environment] = d
+}
+
 // openDriver is the driver of the environment the controller under test
 // drives itself, which is the one a case swaps to make a driver fail.
 func openDriver(c *Controller) driver.Driver {

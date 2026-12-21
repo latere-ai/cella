@@ -512,7 +512,7 @@ func TestNewRefusesAnEndpointWithoutABearer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.URL() != "https://admission.example/hook" || c.timeout != DefaultTimeout {
+	if c.url != "https://admission.example/hook" || c.timeout != DefaultTimeout {
 		t.Fatalf("client = %+v", c)
 	}
 }

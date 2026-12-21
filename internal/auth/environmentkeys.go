@@ -154,7 +154,3 @@ func (e *EnvironmentKeys) Find(ctx context.Context, jti string) (KeyRecord, bool
 	}
 	return e.keys.Get(ctx, jti)
 }
-
-// TTL is how long a key this mint signs lives, which a caller reports beside
-// the value it was given.
-func (e *EnvironmentKeys) TTL() time.Duration { return e.ttl }

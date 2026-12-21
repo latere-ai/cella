@@ -123,9 +123,6 @@ func (s *Signer) Issuer() string { return s.issuer }
 // KeyID is the kid of the key that signs, the first block's.
 func (s *Signer) KeyID() string { return s.kids[0] }
 
-// KeyIDs lists the kid of every published key, in configured order.
-func (s *Signer) KeyIDs() []string { return append([]string(nil), s.kids...) }
-
 // PublicKeys lists the public half of every configured key, which is
 // what the verifier checks a minted token against.
 func (s *Signer) PublicKeys() []*rsa.PublicKey {

@@ -149,7 +149,6 @@ func TestEveryRegisteredRowHasHelp(t *testing.T) {
 	r := metrics.New(metrics.Options{
 		Environment: "default", Driver: "native",
 		Sandboxes: func() map[string]int { return map[string]int{"Running": 1} },
-		Gateways:  func() int { return 0 },
 		Pending:   func() (int, bool) { return 0, true },
 		Queues: func() []metrics.Series {
 			return []metrics.Series{{Labels: map[string]string{"environment": "default", "queue": "default"}}}
@@ -164,6 +163,7 @@ func TestEveryRegisteredRowHasHelp(t *testing.T) {
 			return []metrics.Series{{Labels: map[string]string{"environment": "default"}}}
 		},
 	})
+	r.WithGateways(func() int { return 0 })
 	r.LeaseHeld(metrics.LeaseReaper, true)
 	r.PoolSize("default", 0, 0)
 	out := exposition(t, r)
