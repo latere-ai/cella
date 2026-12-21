@@ -10,6 +10,12 @@ refused before it is pushed.
 
 - **`display.StopScript` and `remote.Streaming` are removed.** Nothing in
   the module or its known users called either.
+- **The control plane no longer copies what the runtime reports into the
+  database.** `cella_store_query_duration_seconds` no longer has the
+  operations `rebuild` and `events`.
+- **`controller.Controller.Update` takes the owner's limit of running
+  sandboxes**, as `Start` does, and a `controller.Durable` store needs no
+  `Rebuild`.
 
 ### Fixed
 
@@ -115,6 +121,65 @@ refused before it is pushed.
 - **A command in a sandbox on your computer is still found after the
   computer changes time zone.** A stop, a delete and a driver's start end a
   command left running from before the change.
+- **A sandbox whose main process ends by itself is recorded.** It becomes
+  `Stopped` when the process exited with 0 and `Failed` otherwise, with the
+  reason and the exit code, and leaves one `sandbox.stopped` or
+  `sandbox.failed`, within 30 seconds unless `CELLA_REAP_INTERVAL` says
+  otherwise. It no longer takes a place in its owner's limit or in its
+  environment's capacity, so what waits in the queue behind it runs. It used
+  to be recorded as running until someone started, stopped or deleted it.
+- **Raising the memory ceiling of a sandbox that failed at it counts against
+  its owner's limit**, since the update starts the sandbox. It answers
+  `quota_exceeded` at the limit and records `sandbox.started`.
+- **A failed sandbox's token is renewed while its workspace is kept**, as a
+  stopped one's is, so it can call back once it is started.
+- **A start, a stop or a delete finishes and is recorded when its caller
+  disconnects.**
+- **An exec or a terminal session ends with its command**, even while the
+  client is still sending input.
+- **Client calls that are answered when the work is done no longer give up
+  after ten seconds**: an exec, a start, a stop, a delete, an apply, and a
+  create with options.
+- **Closing a client session with unread output returns**, and `cella exec`
+  ends when its output cannot be written.
+- **A queued or recovered sandbox whose workload ends at once is recorded
+  `Stopped`** and is not run again.
+- **A store that does not answer uses up no attempt at recovering a lost
+  sandbox.**
+- **A sandbox with children can be updated when the update leaves them
+  inside its boundary.** A lowered spawn budget bounds later spawns and
+  takes nothing back.
+- **A deleted sandbox gets no new child.**
+- **A secret whose delete failed can be deleted again.**
+- **The name of a deleted environment can be used again.**
+- **Creating an environment under a name that is already held answers 409
+  `name_taken`** and leaves that environment as it is.
+- **The owner of an environment served by workers can place sandboxes and
+  volumes on it** under the built-in policy.
+- **A pool with a display warms sandboxes that have one**, and
+  `cella_pool_size` reports each environment's own pool.
+- **An allow list reaches no host that a deny list names**, wildcards
+  included.
+- **A quantity of zero is read at once whatever its exponent.**
+- **Records written at the same moment for one object are all kept**, each
+  with its own place in the order.
+- **Every command that ended leaves a `sandbox.exec` record.** Its
+  `exitCode` is `-1` when the caller left first or the code could not be
+  read.
+- **`GET /v1/events?object=vol_...` serves a volume's records**, and a
+  followed feed ends at the volume's delete.
+- **A create that the host refused, or did not answer in time, is recorded
+  with `HostRefused` or `HostTimeout`.**
+- **The records of an environment key's mint and revoke are written when the
+  caller has left.**
+- **A sink that answers 408 or 429 is asked again.**
+- **A malformed `CELLA_CAPACITY_CPU`, `CELLA_CAPACITY_MEMORY` or
+  `CELLA_CAPACITY_DISK` stops the start and is named**, and a malformed
+  `CELLA_WORKER_LABELS` is reported with the entry that is wrong.
+- **Any address in 127.0.0.0/8 counts as loopback for the `CELLA_URL` of the
+  client, the worker and the gateway**, as it did for the other URLs.
+- **`cellad check` says that an admission endpoint is configured and not
+  probed**, and where state is kept without a database.
 
 ## v0.26.1 - 2026-12-12
 
