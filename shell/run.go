@@ -66,12 +66,13 @@ func Run(ctx context.Context, fsys FS, mounts []Mount, r Request) (Result, error
 	// The time bound stops the line the moment it passes, so nothing the
 	// line writes once it has comes before the bound's message.
 	deadlineSeen := make(chan struct{})
-	stopAtDeadline := context.AfterFunc(runCtx, func() {
+	atDeadline := func() {
 		defer close(deadlineSeen)
 		if ctx.Err() == nil && errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			s.budget.stop("the line ran longer than %s", lim.Time)
 		}
-	})
+	}
+	stopAtDeadline := context.AfterFunc(runCtx, atDeadline)
 	if s.name == "" {
 		s.name = "sh"
 	}
@@ -106,12 +107,15 @@ func Run(ctx context.Context, fsys FS, mounts []Mount, r Request) (Result, error
 	}
 	instrument(file)
 	runErr := runner.Run(countSteps(runCtx, s.budget), file)
-	if !stopAtDeadline() {
-		// The line's context ended while it ran: the time bound has been
-		// told from the caller's context and the other bounds once this
-		// returns.
-		<-deadlineSeen
+	if stopAtDeadline() {
+		// The interpreter can see its context end before the function
+		// above has begun.
+		atDeadline()
 	}
+	// The line's context may have ended while it ran: the time bound has
+	// been told from the caller's context and the other bounds once this
+	// returns.
+	<-deadlineSeen
 	res := Result{ExitCode: 0, Dir: runner.Dir}
 	if res.Dir == placeholder {
 		res.Dir = ""

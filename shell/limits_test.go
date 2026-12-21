@@ -219,6 +219,11 @@ func TestAnEndlessLoopStops(t *testing.T) {
 	if took := time.Since(start); took > time.Second {
 		t.Errorf("the time bound of 100ms stopped the line after %v", took)
 	}
+	// It is the time bound that is said, whichever sees the time pass first.
+	for range 500 {
+		res = bounded(t, filesFS(), Request{Command: "while :; do :; done", Limits: Limits{Steps: 1 << 40, Time: time.Millisecond}}, 0)
+		stops(t, res, "sh: 1: the line ran longer than 1ms")
+	}
 }
 
 func TestDeepNestingIsRefused(t *testing.T) {
