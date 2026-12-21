@@ -108,7 +108,7 @@ func LoadWorker(getenv Getenv) (WorkerConfig, error) {
 	}
 	c.HostAdmitTimeout = duration(getenv, "CELLA_HOST_ADMIT_TIMEOUT", worker.DefaultAdmitTimeout, &problems)
 	c.Capacity = workerCapacity(getenv, &problems)
-	c.Labels = workerLabels(getenv, &problems)
+	c.Labels = pairs(getenv, "CELLA_WORKER_LABELS", &problems)
 	if len(problems) > 0 {
 		sort.Strings(problems)
 		return WorkerConfig{}, errors.New("configuration: " + strings.Join(problems, "; "))
@@ -134,27 +134,4 @@ func workerCapacity(getenv Getenv, problems *[]string) v1.Capacity {
 		}
 	}
 	return c
-}
-
-// workerLabels reads CELLA_WORKER_LABELS, comma separated key=value pairs.
-func workerLabels(getenv Getenv, problems *[]string) map[string]string {
-	raw := strings.TrimSpace(getenv("CELLA_WORKER_LABELS"))
-	if raw == "" {
-		return nil
-	}
-	out := map[string]string{}
-	for pair := range strings.SplitSeq(raw, ",") {
-		pair = strings.TrimSpace(pair)
-		if pair == "" {
-			continue
-		}
-		key, value, found := strings.Cut(pair, "=")
-		key = strings.TrimSpace(key)
-		if !found || key == "" {
-			*problems = append(*problems, "CELLA_WORKER_LABELS is a comma separated list of key=value pairs")
-			return nil
-		}
-		out[key] = strings.TrimSpace(value)
-	}
-	return out
 }
