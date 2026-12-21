@@ -191,13 +191,6 @@ func (b *broker) attach() (detach func()) {
 	}
 }
 
-// present reports whether any client can answer.
-func (b *broker) present() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.attached > 0
-}
-
 // ask waits for an answer to a, and the client that gave it, or for ctx to
 // end, which withdraws it. With no client attached it answers at once that
 // no one is here.

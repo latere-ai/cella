@@ -4,6 +4,7 @@
 package egressd
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -61,7 +62,7 @@ func TestSnapshotIsAuthoritative(t *testing.T) {
 	s.Apply(boundary("sbx_a", 1, v1.EgressAllowlist, "a.example.com"))
 	s.Apply(boundary("sbx_gone", 1, v1.EgressAllowlist, "b.example.com"))
 	s.Replace([]egress.Map{boundary("sbx_a", 2, v1.EgressAllowlist, "a.example.com"), boundary("sbx_new", 1, v1.EgressOpen)})
-	if got := s.Principals(); !slices.Equal(got, []string{egress.Principal("sbx_a"), egress.Principal("sbx_new")}) {
+	if got := slices.Sorted(maps.Keys(s.Versions())); !slices.Equal(got, []string{egress.Principal("sbx_a"), egress.Principal("sbx_new")}) {
 		t.Fatalf("principals = %v, want exactly the snapshot's", got)
 	}
 	if _, ok := s.Principal("credential-sbx_gone"); ok {

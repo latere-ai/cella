@@ -88,12 +88,6 @@ func InstallScript(g Geometry) string {
 	}, "\n")
 }
 
-// StopScript ends the supervisor and forgets its pid, which is what a stop
-// does to a desktop that lives in the sandbox's own process tree.
-func StopScript() string {
-	return "if test -s " + PIDPath + "; then kill -- -\"$(cat " + PIDPath + ")\" 2>/dev/null || true; fi; rm -f " + PIDPath
-}
-
 // CaptureScript is one frame on standard output. The encoder is named by
 // probing, because ImageMagick 7 installs magick and ImageMagick 6 installs
 // convert and an image may carry either.

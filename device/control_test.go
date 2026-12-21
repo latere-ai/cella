@@ -202,7 +202,7 @@ func TestControlSocket(t *testing.T) {
 	t.Run("an answer over the socket admits, and every client sees it", func(t *testing.T) {
 		first := follow(t, c, "/v1/approvals?follow=1")
 		second := follow(t, c, "/v1/approvals?follow=1")
-		waitFor(t, "both clients to attach", func() bool { return e.broker.present() })
+		waitFor(t, "both clients to attach", func() bool { return attachedTo(e.broker) == 2 })
 		verdict := make(chan worker.Verdict, 1)
 		go func() { verdict <- e.Admit(context.Background(), aCreate(project)) }()
 		asked := next(t, first, EventAsked)

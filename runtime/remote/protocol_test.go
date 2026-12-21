@@ -154,24 +154,6 @@ func TestErrorCrossesTheSeam(t *testing.T) {
 	}
 }
 
-// TestStreamingOperations holds which operations carry a sub-stream for their
-// whole life, which is what decides whether one can be redelivered.
-func TestStreamingOperations(t *testing.T) {
-	for _, op := range []string{remote.OpExec, remote.OpAttach, remote.OpLogs,
-		remote.OpExportTar, remote.OpImportTar, remote.OpOpen, remote.OpWrite} {
-		if !remote.Streaming(op) {
-			t.Errorf("%s streams and is not marked as such", op)
-		}
-	}
-	for _, op := range []string{remote.OpCreate, remote.OpStart, remote.OpStop,
-		remote.OpDelete, remote.OpUpdate, remote.OpInspect, remote.OpList, remote.OpTouch,
-		remote.OpStat, remote.OpReadDir, remote.OpMkdir, remote.OpRemove, remote.OpMove} {
-		if remote.Streaming(op) {
-			t.Errorf("%s answers at once and is marked as streaming", op)
-		}
-	}
-}
-
 // TestCancelCrossesTheSeam is spec 021's row: a caller that went away cancels
 // the operation on the worker rather than leaving it running for nobody.
 func TestCancelCrossesTheSeam(t *testing.T) {

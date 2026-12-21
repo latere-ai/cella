@@ -801,7 +801,7 @@ func TestBrokerAnswers(t *testing.T) {
 		t.Errorf("a create left waiting by the last client reads %+v", g)
 	}
 	detach()
-	if b.present() {
+	if attachedTo(b) != 0 {
 		t.Error("a client is counted after it detached")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

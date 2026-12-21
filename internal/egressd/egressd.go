@@ -180,8 +180,8 @@ func New(ctx context.Context, o Options) (*Gateway, error) {
 func (g *Gateway) ProxyAddr() string   { return g.proxyLn.Addr().String() }
 func (g *Gateway) ReverseAddr() string { return g.reverseLn.Addr().String() }
 
-// CAPEM is the authority's certificate, which the control plane projects into
-// every sandbox of the environment.
+// CAPEM is the authority's certificate, which the gateway sends the control
+// plane as it connects. A test reads it here to verify what a sandbox is given.
 func (g *Gateway) CAPEM() string { return g.caPEM }
 
 // Environment is the environment the key names.

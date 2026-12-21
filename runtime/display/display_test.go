@@ -273,9 +273,6 @@ func TestScripts(t *testing.T) {
 	if env := display.Env(screen); env[display.DisplayEnv] != ":0" || env[display.GeometryEnv] != "1280x800x24" {
 		t.Errorf("the desktop environment is %v", env)
 	}
-	if !strings.Contains(display.StopScript(), display.PIDPath) {
-		t.Error("the stop script does not read the pid file")
-	}
 	// A session ends itself when its file goes, and ends anyway after an
 	// hour, because a container engine cannot end an exec session it started.
 	session := display.NewSession()

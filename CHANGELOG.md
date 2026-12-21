@@ -6,6 +6,11 @@ refused before it is pushed.
 
 ## Unreleased
 
+### Changed
+
+- **`display.StopScript` and `remote.Streaming` are removed.** Nothing in
+  the module or its known users called either.
+
 ### Fixed
 
 - **A path your computer denies stays denied to the file routes however its

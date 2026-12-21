@@ -469,15 +469,3 @@ func DecodeMessage(payload []byte) (Message, error) {
 	}
 	return m, nil
 }
-
-// Streaming reports whether an operation carries a sub-stream for its whole
-// life. Such an operation is never redelivered: a caller's exec that was
-// halfway through a worker that vanished has lost output nobody can
-// reconstruct, and running the command again would run it twice.
-func Streaming(opType string) bool {
-	switch opType {
-	case OpExec, OpAttach, OpLogs, OpExportTar, OpImportTar, OpOpen, OpWrite, OpWatch:
-		return true
-	}
-	return false
-}

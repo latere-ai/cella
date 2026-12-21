@@ -195,6 +195,13 @@ func connected(t *testing.T, paths Paths, keys KeyStore) (project string) {
 	return project
 }
 
+// attachedTo is how many clients can answer a create now.
+func attachedTo(b *broker) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.attached
+}
+
 // recorder is one record of what happened in what order, shared by a
 // plane and an account.
 type recorder struct {

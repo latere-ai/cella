@@ -4,7 +4,6 @@
 package egressd
 
 import (
-	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -274,13 +273,6 @@ func (s *store) Versions() map[string]int64 {
 		out[principal] = m.Version
 	}
 	return out
-}
-
-// Principals is every principal the gateway holds, sorted.
-func (s *store) Principals() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return slices.Sorted(maps.Keys(s.maps))
 }
 
 // HasSecretFor reports whether this principal has something to substitute
