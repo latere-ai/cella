@@ -42,7 +42,7 @@ type Staged struct {
 func Stage(root *os.Root, rel string, within func(target string) string, denied []fs.FileInfo) (*Staged, error) {
 	temp := ".cella-write-" + rand.Text()
 	s, err := through(filepath.Join(root.Name(), filepath.FromSlash(rel)), temp, within, denied)
-	if err != nil || s != nil {
+	if !errors.Is(err, errOwnName) {
 		return s, err
 	}
 	temp = path.Join(path.Dir(rel), temp)
@@ -79,7 +79,8 @@ func create(dir *os.Root, name string) (*os.File, error) {
 }
 
 // through stages a write that goes through the symbolic link at the host path
-// link, and answers nil where the write is to the name itself.
+// link, and answers errOwnName, with the reason, where the write is to the
+// name itself.
 //
 // A program of the sandbox can change every path while this runs. The
 // directory of the link's target is therefore opened from the one within
@@ -87,27 +88,25 @@ func create(dir *os.Root, name string) (*os.File, error) {
 // denied once it is held open. The write then goes by that handle and a name
 // in it, which nothing done to a path afterwards turns elsewhere.
 func through(link, temp string, within func(target string) string, denied []fs.FileInfo) (*Staged, error) {
-	target, linked := resolve(link)
-	if !linked {
-		return nil, nil
+	target, err := resolve(link)
+	if err != nil {
+		return nil, ownName(err)
 	}
 	base := within(target)
 	if base == "" {
-		return nil, nil
+		return nil, ownName(errors.New("the link leads to where no write may go"))
 	}
 	if target == base {
 		return nil, errDirectory
 	}
 	dir, err := descend(base, strings.TrimPrefix(filepath.Dir(target), base), denied)
 	if err != nil {
-		// The directory is not there to be opened, or is not the one that was
-		// allowed any more.
-		return nil, nil
+		return nil, ownName(err)
 	}
 	name := filepath.Base(target)
 	info, err := dir.Lstat(name)
 	if err == nil && refused(denied, info) {
-		return nil, dir.Close()
+		return nil, ownName(errors.Join(errDenied, dir.Close()))
 	}
 	if err == nil && info.IsDir() {
 		return nil, errors.Join(errDirectory, dir.Close())
@@ -115,49 +114,60 @@ func through(link, temp string, within func(target string) string, denied []fs.F
 	f, err := create(dir, temp)
 	if err != nil {
 		// A directory that takes no file is one no direct write reaches.
-		return nil, dir.Close()
+		return nil, ownName(errors.Join(err, dir.Close()))
 	}
 	return &Staged{File: f, dir: dir, owned: true, temp: temp, name: name}, nil
 }
 
-var errDirectory = fmt.Errorf("%w: the link leads to a directory", driver.ErrInvalid)
+var (
+	// errOwnName is a write that goes through no link.
+	errOwnName   = errors.New("the write is to the name itself")
+	errDenied    = errors.New("the link leads to a denied path")
+	errDirectory = fmt.Errorf("%w: the link leads to a directory", driver.ErrInvalid)
+)
 
-// resolve is the path a chain of links ends at, with every link above it
-// followed, and whether link is a link that leads anywhere. The last name may
-// be absent, since a write through a link makes the file it names; the
-// directory it is in may not.
-func resolve(link string) (string, bool) {
+func ownName(reason error) error { return fmt.Errorf("%w: %w", errOwnName, reason) }
+
+// resolve is the path the symbolic link at link ends at, with every link on
+// the way followed. The last name may be absent, since a write through a link
+// makes the file it names; the directory it is in may not.
+func resolve(link string) (string, error) {
 	p := link
 	for followed := range maxLinks {
 		// The directory is not cleaned before it is followed: ".." after a
 		// link is the parent of where the link leads.
 		dir, name := filepath.Split(p)
 		if name == "" || name == "." || name == ".." {
-			real, err := filepath.EvalSymlinks(p)
-			return real, err == nil
+			return filepath.EvalSymlinks(p)
 		}
 		dir, err := filepath.EvalSymlinks(dir)
 		if err != nil {
-			return "", false
+			return "", err
 		}
 		p = filepath.Join(dir, name)
 		info, err := os.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode()&fs.ModeSymlink == 0 {
-			return p, followed > 0
-		}
-		if err != nil {
-			return "", false
+		switch {
+		case followed > 0 && errors.Is(err, fs.ErrNotExist):
+			return p, nil
+		case err != nil:
+			return "", err
+		case info.Mode()&fs.ModeSymlink != 0:
+			// The next link of the chain.
+		case followed == 0:
+			return "", errors.New("the name is no link")
+		default:
+			return p, nil
 		}
 		to, err := os.Readlink(p)
 		if err != nil {
-			return "", false
+			return "", err
 		}
 		if !filepath.IsAbs(to) {
 			to = dir + string(filepath.Separator) + to
 		}
 		p = to
 	}
-	return "", false
+	return "", errors.New("too many links")
 }
 
 // descend opens the directory rel below base through no link, and refuses one
@@ -196,7 +206,7 @@ func child(dir *os.Root, name string, denied []fs.FileInfo) (*os.Root, error) {
 	}
 	opened, err := next.Stat(".")
 	if err == nil && (!os.SameFile(named, opened) || refused(denied, opened)) {
-		err = fmt.Errorf("%w: %s is not the directory the write may reach", driver.ErrInvalid, name)
+		err = fmt.Errorf("%s is not a directory the write may reach", name)
 	}
 	if err != nil {
 		return nil, errors.Join(err, next.Close())
