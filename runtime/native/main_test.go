@@ -126,7 +126,6 @@ func TestMainExitStatusAndLogs(t *testing.T) {
 // and a start runs the command again on it. A stop and a delete take it as
 // they take any failed one.
 func TestAMainProcessACrashEndedStartsAgainOnItsFiles(t *testing.T) {
-	ctx := context.Background()
 	for _, tc := range []struct {
 		name   string
 		phase  v1.SandboxPhase
@@ -150,7 +149,7 @@ func TestAMainProcessACrashEndedStartsAgainOnItsFiles(t *testing.T) {
 			before := time.Now().UTC()
 			reopened, err := New(root)
 			check(t, err)
-			found, err := reopened.Inspect(ctx, "one")
+			found, err := reopened.Inspect(context.Background(), "one")
 			check(t, err)
 			if found.Phase != driver.Failed || found.Reason != "Lost" || found.ExitCode != nil || found.StoppedAt.Before(before) {
 				t.Fatalf("after the crash the sandbox reads %+v, want Failed with reason Lost, a stop time and no exit code", found)
@@ -159,16 +158,16 @@ func TestAMainProcessACrashEndedStartsAgainOnItsFiles(t *testing.T) {
 			again, err := New(root)
 			check(t, err)
 			t.Cleanup(func() { _ = again.Close() })
-			if state, err := again.Inspect(ctx, "one"); err != nil || state.Phase != driver.Failed || !state.StoppedAt.Equal(found.StoppedAt) {
+			if state, err := again.Inspect(context.Background(), "one"); err != nil || state.Phase != driver.Failed || !state.StoppedAt.Equal(found.StoppedAt) {
 				t.Fatalf("a second opening reads %+v: %v, want what the first one wrote", state, err)
 			}
 
-			check(t, again.Start(ctx, "one"))
+			check(t, again.Start(context.Background(), "one"))
 			started := waitState(t, again, "one", driver.Running)
 			if started.Reason != "" || !started.StoppedAt.IsZero() {
 				t.Fatalf("the started sandbox reads %+v, want nothing left of the crash", started)
 			}
-			logs, err := again.Logs(ctx, "one", driver.LogsRequest{Follow: true})
+			logs, err := again.Logs(context.Background(), "one", driver.LogsRequest{Follow: true})
 			check(t, err)
 			output := make([]byte, len("written before the crash"))
 			_, err = io.ReadFull(logs, output)
@@ -186,11 +185,11 @@ func TestAMainProcessACrashEndedStartsAgainOnItsFiles(t *testing.T) {
 			last, err := New(root)
 			check(t, err)
 			t.Cleanup(func() { _ = last.Close() })
-			check(t, last.Stop(ctx, "one"))
-			if state, err := last.Inspect(ctx, "one"); err != nil || state.Phase != driver.Stopped {
+			check(t, last.Stop(context.Background(), "one"))
+			if state, err := last.Inspect(context.Background(), "one"); err != nil || state.Phase != driver.Stopped {
 				t.Fatalf("the stopped sandbox reads %+v: %v", state, err)
 			}
-			check(t, last.Delete(ctx, "one"))
+			check(t, last.Delete(context.Background(), "one"))
 			if _, err := os.Stat(filepath.Join(root, "one")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("the deleted sandbox left its directory: %v", err)
 			}
