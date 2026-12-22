@@ -15,7 +15,8 @@ import (
 // conformance runs against the kind stack declare it and hold the server to
 // the dial route, both kind tiers require the dial through the deployed
 // control plane to pass, and the kind suite runs the driver's own dial and
-// port cases against the cluster. A declaration left out would have the suite
+// port cases against the cluster, beside the cases only a kubelet and a
+// container's own tools show. A declaration left out would have the suite
 // hold the server to refusing a route it serves.
 func TestKindRunsDeclareDial(t *testing.T) {
 	for _, run := range kindRuns() {
@@ -31,16 +32,17 @@ func TestKindRunsDeclareDial(t *testing.T) {
 		}
 	}
 	script := readKindScript(t)
+	cases := []string{"DialReachesAPort", "PortsReportListening", "TokenProjection", "AdoptRewritesTheRecord", "TarOutAndIn", "FilesWriteThroughALink"}
 	for _, want := range []string{
 		"CELLA_TEST_KUBECONFIG=",
 		"CELLA_TEST_NAMESPACE=cella-driver",
-		"-run '^TestClusterConformance$/^(DialReachesAPort|PortsReportListening)$' ./runtime/k8s",
+		"-run '^TestClusterConformance$/^(" + strings.Join(cases, "|") + ")$' ./runtime/k8s",
 	} {
 		if !strings.Contains(script, want) {
-			t.Errorf("the kind script does not run the driver's dial and port cases against the cluster (%q)", want)
+			t.Errorf("the kind script does not run the driver's own cases against the cluster (%q)", want)
 		}
 	}
-	for _, name := range []string{"DialReachesAPort", "PortsReportListening"} {
+	for _, name := range cases {
 		if !strings.Contains(script, "passed driver-kind TestClusterConformance/"+name) {
 			t.Errorf("the kind script does not require TestClusterConformance/%s to pass", name)
 		}
