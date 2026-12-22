@@ -6,8 +6,32 @@ refused before it is pushed.
 
 ## Unreleased
 
+### Changed
+
+- **`remote.Queue`, `remote.HubOptions.Queue` and `remote.OperationIDPrefix`
+  are removed.** `cellad` never set a queue. A program that did loses the
+  record of each operation and its answer; nothing was ever sent again from
+  it. An operation in flight when a worker's connection ends fails, as before,
+  and the caller sees the error.
+- The alert `CelladOperationsRedelivered` leaves `deploy/base/prometheusrule.yaml`.
+  It read `cella_operations_redelivered_total`, which `cellad` never reported.
+
 ### Fixed
 
+- **A sandbox taken from the warm pool on Kubernetes has its token when the
+  create returns.** The first read of the file could find it empty. Taking one
+  from the pool now needs about 0.2 seconds, and up to about one.
+- **A replaced token reaches a running sandbox on Kubernetes at once.** It took
+  about a minute, while the old token was already refused.
+- **An archive entry that names no mode is extracted with the default one**,
+  0755 for a folder and 0644 for a file, on every runtime. A folder without
+  one was refused on Kubernetes.
+- **Writing to a path that is a symbolic link writes the file it leads to**,
+  where a write may go there. The link was replaced by a file.
+- **`Close` on a Go client's session or dial stream no longer hangs when the
+  server stops reading.** A `Write` or `Read` still waiting fails.
+- **A request too large for a worker's stream says so.** It read as an
+  environment without a worker.
 - **A native sandbox whose command was running when `cellad` crashed keeps
   its files and can be started again.** It reads `Failed` with reason
   `Lost`, and `start` runs its command again on the same workspace. It
