@@ -214,7 +214,7 @@ func (d *Driver) projectAdopted(ctx context.Context, id string, owner *corev1.Pe
 	if len(a.Token) == 0 {
 		return nil
 	}
-	if err := d.awaitToken(ctx, id, a.Token); err != nil {
+	if err := d.awaitToken(ctx, id, a.Token, adoptionArrival); err != nil {
 		return fmt.Errorf("adopting %s: %w", id, err)
 	}
 	return nil

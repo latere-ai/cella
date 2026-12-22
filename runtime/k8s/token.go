@@ -169,16 +169,21 @@ func ownedBy(refs []metav1.OwnerReference, owner *corev1.PersistentVolumeClaim) 
 	})
 }
 
-// arrivalTimeout bounds how long a token written into the Secret of a running
-// sandbox is waited for in its container.
-const arrivalTimeout = 10 * time.Second
+// How long a token written into a sandbox's Secret is waited for in its
+// running container. An adoption that ends without it is undone, so it waits
+// a slow node out. A rotation holds either way and its caller has other
+// sandboxes to serve, so it waits for two syncs and no longer.
+const (
+	adoptionArrival = 10 * time.Second
+	rotationArrival = 3 * time.Second
+)
 
 // arrivalProgram ends once the file it is given holds what it reads on its
 // input. It exits 1 when that takes longer than a kubelet's sync does, and 2
 // in an image that has nothing to read or to wait with.
 const arrivalProgram = `want=$(cat) || exit 2; turns=0
 until [ "$(cat "$0" 2>/dev/null)" = "$want" ]; do
-  turns=$((turns+1)); [ "$turns" -lt 30 ] || exit 1
+  turns=$((turns+1)); [ "$turns" -lt 20 ] || exit 1
   sleep 0.05 2>/dev/null || sleep 1 || exit 2
 done`
 
@@ -195,7 +200,7 @@ func (d *Driver) rotateProjected(ctx context.Context, id string, token []byte) {
 		err = d.syncProjection(ctx, id)
 	}
 	if err == nil && started(pod) && pod.DeletionTimestamp == nil {
-		err = d.awaitToken(ctx, id, token)
+		err = d.awaitToken(ctx, id, token, rotationArrival)
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "a running sandbox was not seen to read its new token", "sandbox", id, "error", err)
@@ -208,11 +213,11 @@ func (d *Driver) rotateProjected(ctx context.Context, id string, token []byte) {
 // A sync can still read the Secret as it was, since the kubelet learns of the
 // Secret and of the Pod apart, and then another is asked for. The token
 // travels on the command's stdin, so the request names none.
-func (d *Driver) awaitToken(ctx context.Context, id string, token []byte) error {
+func (d *Driver) awaitToken(ctx context.Context, id string, token []byte, limit time.Duration) error {
 	if d.stream == nil {
 		return fmt.Errorf("%w: this driver was built without a cluster connection", driver.ErrUnsupported)
 	}
-	ctx, cancel := context.WithTimeout(ctx, arrivalTimeout)
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	o := execOpts{argv: []string{"sh", "-c", arrivalProgram, driver.TokenPath}, stdin: true}
 	for {

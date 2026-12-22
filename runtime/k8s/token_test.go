@@ -342,6 +342,28 @@ func resolved(pod *corev1.Pod, data map[string][]byte) map[string]string {
 	return out
 }
 
+// TestARotationWaitsForNoContainerThatIsSilent: a container that takes the
+// question and never answers holds a rotation for its bound alone.
+func TestARotationWaitsForNoContainerThatIsSilent(t *testing.T) {
+	h := newHarness(t)
+	const id = "sbx_silent"
+	h.created(t, tokenSpec(id, "first"))
+	h.exec.handle = func(ctx context.Context, _ execCall, _ io.Reader, _, _ io.Writer) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	began := time.Now()
+	if err := h.Update(t.Context(), id, driver.Change{Token: []byte("second")}); err != nil {
+		t.Errorf("the rotation answered %v", err)
+	}
+	if took := time.Since(began); took >= adoptionArrival {
+		t.Errorf("the rotation took %v", took)
+	}
+	if got := string(h.secretOf(t, id).Data[tokenKey]); got != "second" {
+		t.Errorf("the secret holds %q", got)
+	}
+}
+
 // tokenSyncs has a kubelet write the token of the sandbox's Secret into dir a
 // moment after each change of its Pod, which is when a real one reads a Secret
 // again before its own period is over. It answers the first changes, as many
@@ -355,7 +377,7 @@ func (h *harness) tokenSyncs(t *testing.T, id, dir string, behind int) {
 			return false, nil, nil
 		}
 		syncs.Go(func() {
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 			secret, err := h.cs.CoreV1().Secrets(namespace).Get(context.WithoutCancel(t.Context()), tokenSecretName(id), metav1.GetOptions{})
 			if err == nil {
 				err = os.WriteFile(filepath.Join(dir, path.Base(driver.TokenPath)), secret.Data[tokenKey], 0o600)

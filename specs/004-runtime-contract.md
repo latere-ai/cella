@@ -290,9 +290,9 @@ minute, and at once when the Pod changes. The control plane revokes the
 token before as soon as the change is answered, so on k8s `Change.Token`
 and an adoption change the Pod and answer once the container's file holds
 the new token. A rotation that does not see it there, in an image without
-a shell or within ten seconds, is answered all the same and logged, and
-the file follows at the kubelet's own sync. An adoption that does not is
-discarded with an error.
+a shell or within three seconds, is answered all the same and logged, and
+the file follows at the kubelet's own sync. An adoption that does not
+within ten seconds is discarded with an error.
 
 ### The k8s driver
 
