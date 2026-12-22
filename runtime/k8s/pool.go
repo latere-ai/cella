@@ -169,7 +169,9 @@ func labelPath(key string) string { return "/metadata/labels/" + jsonPointer(key
 // stamps the Pod. The Secret is mounted by a projection the entry was rendered
 // with, listing the token and the trust file, so the kubelet syncs
 // both files into the running container; the Pod's labels follow the claim's
-// so a cluster selecting on them sees one sandbox and not an entry beside it.
+// so a cluster selecting on them sees one sandbox and not an entry beside it,
+// and their change is what the kubelet syncs at. The adoption ends once the
+// container holds the token, so the caller's first command finds it.
 // The gateway's variables are written into the container for the commands run
 // in it (writeGateway); its main process keeps the environment it started with
 // until the next start, whose Pod is rendered from the adopted record.
@@ -206,7 +208,16 @@ func (d *Driver) projectAdopted(ctx context.Context, id string, owner *corev1.Pe
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("adopting %s: pod patch: %w", id, err)
 	}
-	return d.writeGateway(ctx, id, a.Egress)
+	if err := d.writeGateway(ctx, id, a.Egress); err != nil {
+		return err
+	}
+	if len(a.Token) == 0 {
+		return nil
+	}
+	if err := d.awaitToken(ctx, id, a.Token); err != nil {
+		return fmt.Errorf("adopting %s: %w", id, err)
+	}
+	return nil
 }
 
 // gatewayFile holds the gateway's variables of an adopted sandbox as a shell

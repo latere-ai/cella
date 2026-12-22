@@ -4,14 +4,21 @@
 package k8s
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path"
+	"slices"
+	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	"latere.ai/x/cella/egress"
 	driver "latere.ai/x/cella/runtime"
@@ -93,8 +100,8 @@ func (d *Driver) putTrust(data map[string][]byte, authority string) {
 
 // putSecret creates the sandbox's Secret, or writes the keys given into the
 // one there and leaves every other key as it is. A token rotation is such a
-// write, of the token and the trust file: the kubelet re-syncs the projected
-// files within its sync window and the workload keeps running.
+// write, of the token and the trust file: the kubelet writes the projected
+// files again at its next sync and the workload keeps running.
 //
 // owner is the sandbox's claim as the cluster last answered it. The Secret
 // names it as its owner, so a claim removed by anything other than this
@@ -160,6 +167,81 @@ func ownedBy(refs []metav1.OwnerReference, owner *corev1.PersistentVolumeClaim) 
 	return append(refs, metav1.OwnerReference{
 		APIVersion: "v1", Kind: "PersistentVolumeClaim", Name: owner.Name, UID: owner.UID,
 	})
+}
+
+// arrivalTimeout bounds how long a token written into the Secret of a running
+// sandbox is waited for in its container.
+const arrivalTimeout = 10 * time.Second
+
+// arrivalProgram ends once the file it is given holds what it reads on its
+// input. It exits 1 when that takes longer than a kubelet's sync does, and 2
+// in an image that has nothing to read or to wait with.
+const arrivalProgram = `want=$(cat) || exit 2; turns=0
+until [ "$(cat "$0" 2>/dev/null)" = "$want" ]; do
+  turns=$((turns+1)); [ "$turns" -lt 30 ] || exit 1
+  sleep 0.05 2>/dev/null || sleep 1 || exit 2
+done`
+
+// rotateProjected has a running sandbox read the token its Secret was given,
+// before the one it replaces is revoked. The Secret holds the token whatever
+// happens here, and the kubelet writes it into the file within about a minute
+// by itself, so what goes wrong is logged and fails no rotation.
+func (d *Driver) rotateProjected(ctx context.Context, id string, token []byte) {
+	pod, err := d.getPod(ctx, id)
+	if err == nil {
+		if pod == nil || !slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == tokenVolume }) {
+			return
+		}
+		err = d.syncProjection(ctx, id)
+	}
+	if err == nil && started(pod) && pod.DeletionTimestamp == nil {
+		err = d.awaitToken(ctx, id, token)
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "a running sandbox was not seen to read its new token", "sandbox", id, "error", err)
+	}
+}
+
+// awaitToken waits until the token's file in the running container holds the
+// token its Secret was given. The kubelet writes the file when it syncs the
+// Pod, which it does as soon as the Pod changes, so the caller has changed it.
+// A sync can still read the Secret as it was, since the kubelet learns of the
+// Secret and of the Pod apart, and then another is asked for. The token
+// travels on the command's stdin, so the request names none.
+func (d *Driver) awaitToken(ctx context.Context, id string, token []byte) error {
+	if d.stream == nil {
+		return fmt.Errorf("%w: this driver was built without a cluster connection", driver.ErrUnsupported)
+	}
+	ctx, cancel := context.WithTimeout(ctx, arrivalTimeout)
+	defer cancel()
+	o := execOpts{argv: []string{"sh", "-c", arrivalProgram, driver.TokenPath}, stdin: true}
+	for {
+		var diagnostic tail
+		err := d.stream.stream(ctx, objectName(id), o, bytes.NewReader(token), &diagnostic, &diagnostic)
+		if err == nil {
+			return nil
+		}
+		if code, exited := exitCode(err); !exited || code != 1 {
+			return fmt.Errorf("waiting for the token: %w: %s", err, strings.TrimSpace(diagnostic.String()))
+		}
+		if err := d.syncProjection(ctx, id); err != nil {
+			return err
+		}
+	}
+}
+
+// syncProjection has the kubelet read the sandbox's Secret again now, by a
+// change of the Pod that nothing else reads. By itself it does so about once
+// a minute.
+func (d *Driver) syncProjection(ctx context.Context, id string) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
+		"annotations": map[string]string{annProjectedAt: d.opts.Now().UTC().Format(stamp)},
+	}}, outboundJSON)
+	if err != nil {
+		return err
+	}
+	_, err = d.cs.CoreV1().Pods(d.opts.Namespace).Patch(ctx, objectName(id), types.StrategicMergePatchType, patch, metav1.PatchOptions{})
+	return mapErr(err, "pod projection patch")
 }
 
 // deleteToken removes the sandbox's Secret. A Secret that is already gone is

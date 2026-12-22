@@ -284,7 +284,15 @@ control plane's address itself and presents the token beside it
 ([[011-agent-client]]). `Change.Token` re-projects a token before
 expiry without a restart; on k8s the projected Secret is updated, with the
 trust file written again beside the token and again at every start, on
-podman and `local` the file is rewritten.
+podman and `local` the file is rewritten. A kubelet writes a changed
+Secret into a running container when it next syncs the Pod, about once a
+minute, and at once when the Pod changes. The control plane revokes the
+token before as soon as the change is answered, so on k8s `Change.Token`
+and an adoption change the Pod and answer once the container's file holds
+the new token. A rotation that does not see it there, in an image without
+a shell or within ten seconds, is answered all the same and logged, and
+the file follows at the kubelet's own sync. An adoption that does not is
+discarded with an error.
 
 ### The k8s driver
 

@@ -4,15 +4,23 @@
 package k8s
 
 import (
+	"context"
 	"encoding/json/v2"
+	"io"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kruntime "k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 
 	"latere.ai/x/cella/egress"
 	driver "latere.ai/x/cella/runtime"
@@ -145,8 +153,64 @@ func TestUpdateReprojectsTheToken(t *testing.T) {
 		t.Errorf("the secret holds %q, want %q", got, "second")
 	}
 	for _, action := range h.cs.Actions() {
-		if action.GetResource().Resource == "pods" && action.GetVerb() != "get" {
+		if action.GetResource().Resource == "pods" && action.GetVerb() != "get" && action.GetVerb() != "patch" {
 			t.Errorf("the rotation %sd the Pod; a re-projection keeps the workload running", action.GetVerb())
+		}
+	}
+}
+
+// TestARotatedTokenIsWhatTheNextCommandReads: the token before is revoked once
+// the update answers, so the update answers when the file holds the new one,
+// also where the kubelet's first sync still read the Secret as it was.
+func TestARotatedTokenIsWhatTheNextCommandReads(t *testing.T) {
+	for name, behind := range map[string]int{"AtTheFirstSync": 0, "AtTheSecondSync": 1} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			const id = "sbx_rotate"
+			h.created(t, tokenSpec(id, "first"))
+			dir := t.TempDir()
+			h.onThisHost(t, id, dir)
+			if err := os.WriteFile(filepath.Join(dir, path.Base(driver.TokenPath)), []byte("first"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h.tokenSyncs(t, id, dir, behind)
+			if err := h.Update(t.Context(), id, driver.Change{Token: []byte("second")}); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.readToken(t, id); got != "second" {
+				t.Errorf("the first command after the rotation reads the token %q", got)
+			}
+			for _, c := range h.exec.ran() {
+				if strings.Contains(strings.Join(c.argv, " "), "second") {
+					t.Errorf("a request for a command names the token: %q", c.argv)
+				}
+			}
+		})
+	}
+}
+
+// TestARotationNeedsNoAnswerFromTheContainer: the Secret holds the new token
+// whatever the container says, so a rotation holds where no container runs,
+// where the Pod shows no token, and where the image has no shell to ask with.
+func TestARotationNeedsNoAnswerFromTheContainer(t *testing.T) {
+	h := newHarness(t)
+	h.created(t, tokenSpec("sbx_stopped", "first"))
+	if err := h.Stop(t.Context(), "sbx_stopped"); err != nil {
+		t.Fatal(err)
+	}
+	h.created(t, spec("sbx_late"))
+	h.created(t, tokenSpec("sbx_no_shell", "first"))
+	h.exec.handle = func(context.Context, execCall, io.Reader, io.Writer, io.Writer) error { return exited(127) }
+	for id, asked := range map[string]int{"sbx_stopped": 0, "sbx_late": 0, "sbx_no_shell": 1} {
+		before := h.exec.count()
+		if err := h.Update(t.Context(), id, driver.Change{Token: []byte("second")}); err != nil {
+			t.Errorf("the rotation of %s answered %v", id, err)
+		}
+		if got := h.exec.count() - before; got != asked {
+			t.Errorf("the rotation of %s ran %d commands, want %d", id, got, asked)
+		}
+		if got := string(h.secretOf(t, id).Data[tokenKey]); got != "second" {
+			t.Errorf("the secret of %s holds %q", id, got)
 		}
 	}
 }
@@ -276,6 +340,47 @@ func resolved(pod *corev1.Pod, data map[string][]byte) map[string]string {
 		}
 	}
 	return out
+}
+
+// tokenSyncs has a kubelet write the token of the sandbox's Secret into dir a
+// moment after each change of its Pod, which is when a real one reads a Secret
+// again before its own period is over. It answers the first changes, as many
+// as behind says, from the Secret as it was.
+func (h *harness) tokenSyncs(t *testing.T, id, dir string, behind int) {
+	var syncs sync.WaitGroup
+	t.Cleanup(syncs.Wait)
+	h.cs.PrependReactor("patch", "pods", func(k8stesting.Action) (bool, kruntime.Object, error) {
+		if behind > 0 {
+			behind--
+			return false, nil, nil
+		}
+		syncs.Go(func() {
+			time.Sleep(50 * time.Millisecond)
+			secret, err := h.cs.CoreV1().Secrets(namespace).Get(context.WithoutCancel(t.Context()), tokenSecretName(id), metav1.GetOptions{})
+			if err == nil {
+				err = os.WriteFile(filepath.Join(dir, path.Base(driver.TokenPath)), secret.Data[tokenKey], 0o600)
+			}
+			if err != nil {
+				t.Errorf("the kubelet's sync: %v", err)
+			}
+		})
+		return false, nil, nil
+	})
+}
+
+// readToken is the token file as one command of the sandbox reads it.
+func (h *harness) readToken(t *testing.T, id string) string {
+	t.Helper()
+	e, err := h.Exec(t.Context(), id, driver.ExecRequest{Command: []string{"cat", driver.TokenPath}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = io.Copy(io.Discard, e.Stderr()) }()
+	out, err := io.ReadAll(e.Stdout())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
 }
 
 // envOf is the environment the kubelet gives a Pod's workload container: an

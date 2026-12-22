@@ -499,7 +499,9 @@ func tokenProjection(t tb, open func() runtime.Driver, opts Options) {
 	need(t, path != "", "%s is unset inside a sandbox created with a token", runtime.TokenFileEnv)
 	got := script(t, d, opts, id, `cat "$`+runtime.TokenFileEnv+`"`)
 	expect(t, got == first, "the projected token reads %q, want %q", got, first)
-	mode := strings.TrimSpace(script(t, d, opts, id, `ls -l "$`+runtime.TokenFileEnv+`" | cut -c1-10`))
+	// The mode is that of the file a read reaches. A kubelet projects a file
+	// as a link to it, and a link's own mode grants nothing.
+	mode := strings.TrimSpace(script(t, d, opts, id, `ls -lL "$`+runtime.TokenFileEnv+`" | cut -c1-10`))
 	need(t, len(mode) == 10, "the mode of the projected token reads %q", mode)
 	expect(t, mode[0] == '-' && mode[1] == 'r' && mode[2] == '-' && mode[3] == '-',
 		"the projected token is %q, want a file its owner only reads", mode)

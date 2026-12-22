@@ -49,8 +49,8 @@ func (h *harness) onThisHost(t *testing.T, id, dir string) {
 		argv := slices.Clone(c.argv)
 		for i, arg := range argv {
 			switch arg {
-			case gatewayFile:
-				argv[i] = filepath.Join(dir, path.Base(gatewayFile))
+			case gatewayFile, driver.TokenPath:
+				argv[i] = filepath.Join(dir, path.Base(arg))
 			case driver.DefaultWorkdir:
 				argv[i] = dir
 			}
@@ -65,7 +65,12 @@ func (h *harness) onThisHost(t *testing.T, id, dir string) {
 			// A terminal's input ends with the session, after the command.
 			cmd.Stdin = stdin
 		}
-		return cmd.Run()
+		err := cmd.Run()
+		var ended *exec.ExitError
+		if errors.As(err, &ended) {
+			return exited(ended.ExitCode())
+		}
+		return err
 	}
 }
 
@@ -79,6 +84,7 @@ func TestAnAdoptedSandboxCommandsReachTheGateway(t *testing.T) {
 	prewarm(t, h, id)
 	dir := t.TempDir()
 	h.onThisHost(t, id, dir)
+	h.tokenSyncs(t, id, dir, 0)
 	boundary := gatewaySpec(id).Egress
 	boundary.Credential = "it's a $credential"
 	if err := h.Update(t.Context(), id, driver.Change{Adopt: &driver.Adoption{
@@ -158,6 +164,52 @@ func TestAnAdoptedSandboxCommandsReachTheGateway(t *testing.T) {
 	holds("a command after a start", command(nil))
 	if argv := h.exec.last().argv; slices.Contains(argv, gatewayFile) {
 		t.Errorf("a command after a start reads %q", argv)
+	}
+}
+
+// TestAnAdoptedSandboxFindsItsToken: the first command after an adoption reads
+// the adopter's token, although the kubelet writes the file after the Secret
+// and may answer a change of the Pod from the Secret it read before.
+func TestAnAdoptedSandboxFindsItsToken(t *testing.T) {
+	for name, behind := range map[string]int{"AtTheFirstSync": 0, "AtTheSecondSync": 1} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			const id = "sbx_pool"
+			prewarm(t, h, id)
+			dir := t.TempDir()
+			h.onThisHost(t, id, dir)
+			h.tokenSyncs(t, id, dir, behind)
+			if err := h.Update(t.Context(), id, driver.Change{Adopt: &driver.Adoption{Owner: "alice", Name: "adopted", Token: []byte("workload")}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.readToken(t, id); got != "workload" {
+				t.Errorf("the first command after the adoption reads the token %q", got)
+			}
+			for _, c := range h.exec.ran() {
+				if strings.Contains(strings.Join(c.argv, " "), "workload") {
+					t.Errorf("a request for a command names the token: %q", c.argv)
+				}
+			}
+		})
+	}
+}
+
+// TestAnAdoptionWhoseTokenNeverArrivesLeavesNoSandbox: a sandbox whose
+// commands would find no token is not handed over.
+func TestAnAdoptionWhoseTokenNeverArrivesLeavesNoSandbox(t *testing.T) {
+	h := newHarness(t)
+	const id = "sbx_pool"
+	prewarm(t, h, id)
+	h.exec.handle = func(_ context.Context, _ execCall, _ io.Reader, _, stderr io.Writer) error {
+		_, _ = io.WriteString(stderr, "sh: not found")
+		return exited(127)
+	}
+	err := h.Update(t.Context(), id, driver.Change{Adopt: &driver.Adoption{Owner: "alice", Name: "adopted", Token: []byte("workload")}})
+	if err == nil || !strings.Contains(err.Error(), "sh: not found") {
+		t.Fatalf("the adoption answered %v, want what the container said", err)
+	}
+	if _, err := h.Inspect(t.Context(), id); !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("the entry is still there: %v", err)
 	}
 }
 

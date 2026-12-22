@@ -66,6 +66,9 @@ const (
 	// is the shape of the sandbox, and a credential is not part of it. It
 	// is what a Start reads to render the mount the create rendered.
 	annToken = prefix + "token"
+	// annProjectedAt is on the Pod alone: when the kubelet was last asked to
+	// read the sandbox's Secret again (syncProjection).
+	annProjectedAt = prefix + "projected-at"
 )
 
 // managedSelector narrows every list to the objects this contract owns.

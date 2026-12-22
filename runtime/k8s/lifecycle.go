@@ -292,7 +292,7 @@ func (d *Driver) Update(ctx context.Context, id string, c driver.Change) error {
 		}
 	}
 	// The token is written into the Secret the Pod already projects, not
-	// into the claim's record: the kubelet re-syncs the file and the
+	// into the claim's record: the kubelet writes the file again and the
 	// workload keeps running. A sandbox that carried none takes one here
 	// and mounts it at its next start. The trust file is written beside it,
 	// so a running sandbox created while the file held the gateway's
@@ -357,8 +357,14 @@ func (d *Driver) Update(ctx context.Context, id string, c driver.Change) error {
 		}
 		return out, nil
 	})
-	if err != nil || c.Resources == nil {
+	if err != nil {
 		return err
+	}
+	if len(c.Token) > 0 {
+		d.rotateProjected(ctx, id, c.Token)
+	}
+	if c.Resources == nil {
+		return nil
 	}
 	return d.resizeInPlace(ctx, id)
 }
