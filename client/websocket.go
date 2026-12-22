@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"time"
 )
 
 // The opcodes of RFC 6455 this client speaks. The standard library has no
@@ -44,6 +45,10 @@ const (
 	closeNormal   = 1000
 	closeInternal = 1011
 )
+
+// closeWait is how long a close waits for the peer to take a write that is in
+// progress and the close frame after it. A peer that reads takes both at once.
+const closeWait = time.Second
 
 // wsConn is one WebSocket over the connection an upgrade handed back. One
 // writer at a time, which the mutex keeps: the input pump, a resize and a
@@ -277,8 +282,13 @@ func (w *wsConn) write(opcode int, payload []byte) error {
 }
 
 // close sends the close frame and ends the connection. It is safe to call
-// more than once.
+// more than once. A peer that stopped reading holds the writer's lock through
+// the write it does not take, or the close frame itself, so after closeWait
+// the connection is closed without the goodbye, which fails that write.
 func (w *wsConn) close() error {
+	hangUp := sync.OnceValue(w.conn.Close)
+	cut := time.AfterFunc(closeWait, func() { _ = hangUp() })
+	defer cut.Stop()
 	w.wmu.Lock()
 	sent := w.closing
 	w.closing = true
@@ -289,7 +299,7 @@ func (w *wsConn) close() error {
 		_ = w.write(opClose, payload)
 		w.stop()
 	}
-	return w.conn.Close()
+	return hangUp()
 }
 
 // subprotocolExec is the one design 008 names for the exec and attach

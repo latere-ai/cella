@@ -201,7 +201,9 @@ func (s *Session) Started() bool {
 	return s.started
 }
 
-// Close ends the session. Output nobody read is dropped with it.
+// Close ends the session. Output nobody read is dropped with it, and a Read
+// or a Write still waiting for the server fails: a server that stopped
+// reading holds a Close for about a second, never for good.
 func (s *Session) Close() error {
 	err := s.conn.close()
 	// The reader may be handing over output nobody takes, which the closed

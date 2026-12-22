@@ -4,13 +4,16 @@
 package client_test
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -457,5 +460,146 @@ func TestCloseWithOutputNobodyReadEndsTheSession(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close still waits for the output to be read")
+	}
+}
+
+// closeBound is what a Close under test may take: the wait it gives the peer
+// and room for a busy machine, far below a test's own timeout.
+const closeBound = 10 * time.Second
+
+// TestCloseEndsAWriteItsPeerStoppedReading: a peer that takes the start of a
+// message and then reads nothing more cannot hold a Close. The write that was
+// blocked on it and a read that waits for it both fail, whether or not
+// anybody takes the output.
+func TestCloseEndsAWriteItsPeerStoppedReading(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reads  bool
+		output bool
+		open   func(t *testing.T, peer func(*websocket.Conn)) (io.ReadWriteCloser, error)
+	}{
+		{"a session with a reader", true, false, openSession},
+		{"a session whose output nobody reads", false, true, openSession},
+		{"a dial stream with a reader", true, false, func(t *testing.T, peer func(*websocket.Conn)) (io.ReadWriteCloser, error) {
+			server, _ := dialPlane(t, peer)
+			return dialClient(t, server).Dial(t.Context(), "work", 8080)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			began, release := make(chan struct{}), make(chan struct{})
+			conn, err := tc.open(t, func(conn *websocket.Conn) {
+				if tc.output {
+					_ = conn.WriteMessage(websocket.BinaryMessage, []byte("output nobody reads"))
+				}
+				if _, message, err := conn.NextReader(); err == nil {
+					_, _ = io.ReadFull(message, make([]byte, 1))
+				}
+				close(began)
+				<-release
+			})
+			// The server waits for its handler, so the peer is let go first.
+			t.Cleanup(func() { close(release) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			// More than the buffers of both ends hold.
+			wrote, read := make(chan error, 1), make(chan error, 1)
+			go func() {
+				_, err := conn.Write(make([]byte, 32<<20))
+				wrote <- err
+			}()
+			if tc.reads {
+				go func() {
+					_, err := conn.Read(make([]byte, 1))
+					read <- err
+				}()
+			}
+			<-began
+			closed := make(chan error, 1)
+			go func() { closed <- conn.Close() }()
+			if err := within(t, closed, "Close"); err != nil {
+				t.Errorf("Close: %v", err)
+			}
+			if err := within(t, wrote, "the blocked Write"); err == nil {
+				t.Error("a write the peer never took reads as done")
+			}
+			if tc.reads {
+				if err := within(t, read, "the blocked Read"); err == nil {
+					t.Error("a read of nothing reads as done")
+				}
+			}
+		})
+	}
+}
+
+// openSession opens an exec session on a server that runs peer after the
+// request.
+func openSession(t *testing.T, peer func(*websocket.Conn)) (io.ReadWriteCloser, error) {
+	f := newSocketFixture(t, func(_ *socketFixture, conn *websocket.Conn) { peer(conn) })
+	return f.client().ExecSession(t.Context(), "work", client.ExecRequest{Command: []string{"cat"}})
+}
+
+// within is what a call answered, and fails the test when it has not answered
+// inside closeBound.
+func within(t *testing.T, answer <-chan error, what string) error {
+	t.Helper()
+	select {
+	case err := <-answer:
+		return err
+	case <-time.After(closeBound):
+		t.Fatalf("%s still waits for the peer", what)
+		return nil
+	}
+}
+
+// fullConn is a connection whose peer stopped reading with every buffer full:
+// from the moment it is full, a write waits until the connection is closed.
+type fullConn struct {
+	net.Conn
+	full   atomic.Bool
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *fullConn) Write(p []byte) (int, error) {
+	if c.full.Load() {
+		<-c.closed
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(p)
+}
+
+func (c *fullConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+// TestCloseWaitsForNoGoodbyeItsPeerCannotTake: with no write in progress and
+// no room left on the connection, the close frame is what would wait.
+func TestCloseWaitsForNoGoodbyeItsPeerCannotTake(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	server, _ := dialPlane(t, func(*websocket.Conn) { <-release })
+	t.Cleanup(func() { close(release) })
+	full := &fullConn{closed: make(chan struct{})}
+	c, err := client.New(client.Config{URL: server.URL, Token: client.StaticToken("caller-token"),
+		HTTPClient: &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, err := new(net.Dialer).DialContext(ctx, network, address)
+			full.Conn = conn
+			return full, err
+		}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := c.Dial(t.Context(), "work", 8080)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full.full.Store(true)
+	closed := make(chan error, 1)
+	go func() { closed <- stream.Close() }()
+	if err := within(t, closed, "Close"); err != nil {
+		t.Errorf("Close: %v", err)
 	}
 }

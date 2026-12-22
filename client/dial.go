@@ -80,7 +80,9 @@ func (s *Stream) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-// Close ends the socket and with it the connection inside.
+// Close ends the socket and with it the connection inside. A Read or a Write
+// still waiting for the server fails: a server that stopped reading holds a
+// Close for about a second, never for good.
 func (s *Stream) Close() error { return s.conn.close() }
 
 // streamEnd reads how a socket ended: a normal close is the end of the
