@@ -6,6 +6,24 @@ refused before it is pushed.
 
 ## Unreleased
 
+### Fixed
+
+- **A native sandbox whose command was running when `cellad` crashed keeps
+  its files and can be started again.** It reads `Failed` with reason
+  `Lost`, and `start` runs its command again on the same workspace. It
+  stayed `Running`, and a start was refused. A process that survived the
+  crash is still yours to stop, before the start.
+- **A sandbox on Kubernetes whose volume is gone is recorded as `Lost`.** It
+  stayed `Running`. Without a database it is deleted after
+  `CELLA_LOST_GRACE`. With one it is made again at once, with an empty
+  workspace.
+- **A sandbox that ended before it was first read no longer stays
+  `Pending`.** It is recorded as `Stopped` or `Failed` with its exit code,
+  and stops counting toward its owner's limit.
+- **Deleting a sandbox that is still being created no longer holds up the
+  next one for 90 seconds on Kubernetes.** The sandbox reads `Deleting`, and
+  keeps its name, until its create has returned and what it made is removed.
+
 ## v0.27.0 - 2026-12-22
 
 ### Changed

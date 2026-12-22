@@ -302,8 +302,8 @@ func TestReasonOfHoldsTheEnum(t *testing.T) {
 		{"", TypeStopped, ""},
 		{"AutoStop", TypeStopped, ReasonAutoStop},
 		{"Exited", TypeStopped, ReasonExited},
-		{"ProcessUnrecoverable", TypeFailed, ReasonDriverFailed},
-		{"ProcessUnrecoverable", TypeRecovering, ""},
+		{"LogWriteFailed", TypeFailed, ReasonDriverFailed},
+		{"LogWriteFailed", TypeRecovering, ""},
 		// The scheduler's reasons are the enum's own, so a sandbox the
 		// loop stopped or could not place is not read as a driver failure.
 		{"Preempted", TypeStopped, ReasonPreempted},
