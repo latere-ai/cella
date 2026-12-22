@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -76,7 +77,24 @@ func TestAnOperationInFlightFailsWithItsConnection(t *testing.T) {
 		_ = workerSide.Close()
 		streams.Wait()
 	})
-	waitReady(t, s.driver)
+	// The hub learns that the first connection ended a moment after its caller
+	// does, and a call before that would go to it.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var connected []string
+		for _, w := range s.hub.Workers("env_test") {
+			if w.Connected {
+				connected = append(connected, w.Worker)
+			}
+		}
+		if slices.Equal(connected, []string{registered.Worker}) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the workers connected are %v, want %s alone", connected, registered.Worker)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	// Frames arrive in the order they were sent, so an answered call says
 	// everything sent to this worker before it has arrived.
 	if err = s.driver.Stop(t.Context(), "sbx_2"); err != nil {
