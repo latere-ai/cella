@@ -99,6 +99,80 @@ func TestAWorkloadThatEndedIsRecorded(t *testing.T) {
 	}
 }
 
+// TestAWorkloadThatEndedBeforeItsFirstReadIsRecorded: a sandbox whose first
+// read after the create found nothing is Pending and handed on. When its
+// runtime then reports that the workload ended, the next pass writes that end
+// with one record, and the owner's slot is given back.
+func TestAWorkloadThatEndedBeforeItsFirstReadIsRecorded(t *testing.T) {
+	zero, three := 0, 3
+	for _, tc := range []struct {
+		name     string
+		phase    v1.SandboxPhase
+		reason   string
+		code     *int
+		want     string
+		mutation string
+	}{
+		{"exited 0", driver.Stopped, "", &zero, ReasonExited, MutationStopped},
+		{"exited 3", PhaseFailed, "Error", &three, "Error", MutationFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, d, _, st := recovering(t, true, Options{})
+			d.set(func(d *fakeDriver) { d.inspectErr = driver.ErrNotFound })
+			id := created(t, c, "job").Status.ID
+			d.set(func(d *fakeDriver) { d.inspectErr = nil })
+			if got := read(t, c, id); got.Status.Phase != driver.Pending || placed(got) {
+				t.Fatalf("the sandbox is %s with %+v, want Pending and handed on", got.Status.Phase, got.Status.Conditions)
+			}
+			endWorkload(d, id, tc.phase, tc.reason, tc.code)
+			reap(t, c, 3)
+			got := read(t, c, id).Status
+			if got.Phase != tc.phase || got.Reason != tc.want || got.ExitCode == nil || *got.ExitCode != *tc.code {
+				t.Fatalf("the record says %s %q with exit code %v, want %s %q with %d; journal %v",
+					got.Phase, got.Reason, got.ExitCode, tc.phase, tc.want, *tc.code, st.mutations(id))
+			}
+			if n := st.count(id, MutationStopped) + st.count(id, MutationFailed); st.count(id, tc.mutation) != 1 || n != 1 {
+				t.Fatalf("the journal is %v, want one %s and no other end", st.mutations(id), tc.mutation)
+			}
+			other := workspace()
+			other.Metadata.Name = "other"
+			if _, err := realized(t.Context(), c, other, "alice", 1); err != nil {
+				t.Fatalf("a sandbox beside one that ended, under a ceiling of one: %v", err)
+			}
+		})
+	}
+}
+
+// TestAnEndDuringACreateIsTheCreatesToRecord: a workload that ends while the
+// driver's create of it has not returned is still Pending to every pass, and
+// the create's own first read writes the end once.
+func TestAnEndDuringACreateIsTheCreatesToRecord(t *testing.T) {
+	clock, st := newClock(), newDurable(true)
+	d := madeThenHeld{newGated(clock)}
+	c := withDriver(t, st, d, clock, Options{})
+	answered, err := c.Create(t.Context(), workspace(), "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := answered.Status.ID
+	done := pass(t, c)
+	<-d.entered
+	code := 3
+	endWorkload(d.fakeDriver, id, PhaseFailed, "Error", &code)
+	within(t, "the reaper", func() { reap(t, c, 2) })
+	if got := read(t, c, id).Status.Phase; got != driver.Pending || st.count(id, MutationFailed) != 0 {
+		t.Errorf("a pass during the create left the record %s; journal %v", got, st.mutations(id))
+	}
+	close(d.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	reap(t, c, 1)
+	if got := read(t, c, id).Status.Phase; got != PhaseFailed || st.count(id, MutationFailed) != 1 {
+		t.Fatalf("after the create the record says %s; journal %v, want Failed and one record", got, st.mutations(id))
+	}
+}
+
 // afterStart is a runtime a start of which leaves the sandbox as a case says.
 type afterStart struct {
 	*fakeDriver

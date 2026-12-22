@@ -426,17 +426,19 @@ func (c *Controller) enforce(ctx context.Context, environment, id, rule string, 
 }
 
 // recordEnd writes that a sandbox's workload ended, where the listed state says
-// so and the record still has the sandbox running: Stopped or Failed as its
-// runtime reports it, with the exit code and the runtime's reason, or Exited
-// where the runtime names none. That write is what gives back the owner's slot
+// so and the record still has the sandbox running or on its way there: Stopped
+// or Failed as its runtime reports it, with the exit code and the runtime's
+// reason, or Exited where the runtime names none. That write is what gives back the owner's slot
 // and the environment's capacity, and it wakes the scheduler for what waits
 // behind them.
 //
 // The sandbox is read again under the controller's lock, and the end is
 // written only where a reader of the sandbox is told of one: one the control
 // plane is starting again has not ended, and one it is still creating is
-// Pending in the record. A sandbox its runtime no longer has is the lost
-// rule's.
+// Pending to every reader, and its end is the create's own first read's to
+// write. A Pending sandbox whose create returned is one that read did not
+// find, and its end is written here. A sandbox its runtime no longer has is
+// the lost rule's.
 func (c *Controller) recordEnd(ctx context.Context, listed driver.State) (bool, error) {
 	if !ended(listed.Phase) {
 		return false, nil
@@ -444,7 +446,8 @@ func (c *Controller) recordEnd(ctx context.Context, listed driver.State) (bool, 
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	obj, tracked := c.objects[listed.ID]
-	if !tracked || (obj.Status.Phase != driver.Running && obj.Status.Phase != PhaseStarting) {
+	unread := obj.Status.Phase == driver.Pending && !placed(obj)
+	if !tracked || (obj.Status.Phase != driver.Running && obj.Status.Phase != PhaseStarting && !unread) {
 		return false, nil
 	}
 	d, err := c.driverFor(obj.Status.Environment)
