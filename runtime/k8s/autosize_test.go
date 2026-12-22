@@ -200,6 +200,21 @@ func (s *sized) await(what string, done func(v1.Sandbox) bool) v1.Sandbox {
 	}
 }
 
+// readUntil reads the environment again and again, as the loop does, until
+// the stored sandbox is what a case waits for. A raise is recorded a moment
+// before the sandbox is free for the next reading, and a reading in between
+// passes it over.
+func (s *sized) readUntil(what string, done func(v1.Sandbox) bool) v1.Sandbox {
+	s.t.Helper()
+	return s.await(what, func(obj v1.Sandbox) bool {
+		if done(obj) {
+			return true
+		}
+		s.read()
+		return false
+	})
+}
+
 // podsMade is how many Pods the driver created for the sandbox.
 func (s *sized) podsMade() int {
 	n := 0
@@ -285,13 +300,16 @@ func TestMemoryGrowsInPlace(t *testing.T) {
 	if got := s.events.resized(); !slices.Equal(got, want) {
 		t.Fatalf("records = %+v, want %+v", got, want)
 	}
-	// Two more readings at the new line reach the ceiling, and no reading
-	// after that changes anything.
-	for range 2 {
+	// More readings at the new line reach the ceiling, and no reading after
+	// that changes anything.
+	s.await("the ceiling", func(obj v1.Sandbox) bool {
+		if obj.Status.Resources.Memory == "1Gi" {
+			return true
+		}
 		s.sample(700 << 20)
 		s.read()
-	}
-	s.await("the ceiling", func(obj v1.Sandbox) bool { return obj.Status.Resources.Memory == "1Gi" })
+		return false
+	})
 	patches := len(s.resizePatches())
 	for range 3 {
 		s.sample(1000 << 20)
@@ -332,8 +350,7 @@ func TestOOMKillGrowsMemory(t *testing.T) {
 	if state, err := s.Inspect(t.Context(), s.id); err != nil || state.Phase != phaseFailed || state.Reason != "OOMKilled" {
 		t.Fatalf("the killed sandbox is %+v, %v", state, err)
 	}
-	s.read()
-	obj := s.await("the move", func(obj v1.Sandbox) bool { return obj.Status.Moves == 1 })
+	obj := s.readUntil("the move", func(obj v1.Sandbox) bool { return obj.Status.Moves == 1 })
 	if obj.Status.Phase != driver.Running || obj.Status.Resources.Memory != "768Mi" {
 		t.Fatalf("after the kill the sandbox is %s at %+v", obj.Status.Phase, obj.Status.Resources)
 	}
@@ -411,8 +428,7 @@ func TestDeferredResizeMoves(t *testing.T) {
 			if _, err := command.Wait(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			s.read()
-			obj := s.await("the move", func(obj v1.Sandbox) bool { return obj.Status.Moves == 1 })
+			obj := s.readUntil("the move", func(obj v1.Sandbox) bool { return obj.Status.Moves == 1 })
 			if obj.Status.Resources.Memory != "768Mi" || obj.Status.Phase != driver.Running {
 				t.Fatalf("after the move the sandbox is %s at %+v", obj.Status.Phase, obj.Status.Resources)
 			}
@@ -511,8 +527,7 @@ func TestAChildKilledForMemoryGrowsTheSandbox(t *testing.T) {
 	s.mu.Lock()
 	s.kills, s.exit = 9, 0
 	s.mu.Unlock()
-	s.read()
-	s.await("the second step", func(obj v1.Sandbox) bool { return obj.Status.Resources.Memory == "1280Mi" })
+	s.readUntil("the second step", func(obj v1.Sandbox) bool { return obj.Status.Resources.Memory == "1280Mi" })
 	s.read()
 	time.Sleep(50 * time.Millisecond)
 	if n := len(s.resizePatches()); n != 2 {
@@ -752,8 +767,7 @@ func TestAMovedSandboxNeverReadsStopped(t *testing.T) {
 	s.sample(240 << 20)
 	s.read()
 	s.sample(245 << 20)
-	s.read()
-	s.await("the move", func(obj v1.Sandbox) bool { return obj.Status.Moves == 1 && obj.Status.Phase == driver.Running })
+	s.readUntil("the move", func(obj v1.Sandbox) bool { return obj.Status.Moves == 1 && obj.Status.Phase == driver.Running })
 	w.more(t, 50)
 	stop()
 	w.runningOrStarting(t)
@@ -847,8 +861,7 @@ func TestAKillWithNoRoomForMoreIsStartedAgainAtItsSize(t *testing.T) {
 	if got := reads(); got.Status.Phase != "Starting" || got.Status.Reason != v1.ReasonMemoryNotRaised {
 		t.Fatalf("a kill inside the backoff reads %s %q, want Starting MemoryNotRaised", got.Status.Phase, got.Status.Reason)
 	}
-	s.read()
-	obj = s.await("the start at the size it holds", func(obj v1.Sandbox) bool {
+	obj = s.readUntil("the start at the size it holds", func(obj v1.Sandbox) bool {
 		return obj.Status.Phase == driver.Running && s.podsMade() == made+1
 	})
 	s.hold.Store(nil)
@@ -867,15 +880,13 @@ func TestAKillWithNoRoomForMoreIsStartedAgainAtItsSize(t *testing.T) {
 	for i := 2; i <= autosize.SameSizeRestarts; i++ {
 		clock.advance(autosize.SameSizeRestartBackoff)
 		killed()
-		s.read()
-		s.await("another start at the size it holds", func(obj v1.Sandbox) bool {
+		s.readUntil("another start at the size it holds", func(obj v1.Sandbox) bool {
 			return obj.Status.Phase == driver.Running && s.podsMade() == made+i
 		})
 	}
 	clock.advance(autosize.SameSizeRestartBackoff)
 	killed()
-	s.read()
-	s.await("the control plane to give up", func(obj v1.Sandbox) bool {
+	s.readUntil("the control plane to give up", func(obj v1.Sandbox) bool {
 		return unplaced(obj).Reason == v1.ReasonRestartsExhausted
 	})
 	made += autosize.SameSizeRestarts
@@ -897,8 +908,7 @@ func TestAKillWithNoRoomForMoreIsStartedAgainAtItsSize(t *testing.T) {
 	}
 	room = 4 << 30
 	killed()
-	s.read()
-	obj = s.await("the raise once there is room", func(obj v1.Sandbox) bool {
+	obj = s.readUntil("the raise once there is room", func(obj v1.Sandbox) bool {
 		return obj.Status.Phase == driver.Running && obj.Status.Moves == 1
 	})
 	if cond := unplaced(obj); obj.Status.Resources.Memory != "768Mi" || limit() != "768Mi" || cond.Status != v1.ConditionFalse || cond.Reason != v1.ReasonMemoryRaised {
