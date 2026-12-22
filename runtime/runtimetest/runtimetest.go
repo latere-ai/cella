@@ -98,6 +98,7 @@ var cases = []caseDef{
 	{"FilesListOrder", filesListOrder},
 	{"FilesMutate", filesMutate},
 	{"FilesContainment", filesContainment},
+	{"FilesWriteThroughALink", filesWriteThroughALink},
 	{"FilesWriteBound", filesWriteBound},
 	{"FilesExactNames", filesExactNames},
 	{"FilesWhileStopped", filesWhileStopped},

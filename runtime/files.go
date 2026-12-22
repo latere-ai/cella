@@ -77,7 +77,11 @@ type FileStore interface {
 
 	// Write stores one file, creating the missing parents, and returns the
 	// bytes it wrote. The body is staged and moved onto the name, so a body
-	// that ends early or passes the bound leaves the previous file whole.
+	// that ends early or passes the bound leaves the previous file whole. A
+	// name that is a symbolic link to a file a write could name directly, or
+	// to one that is not there yet, is written through and stays a link; one
+	// to a directory is ErrInvalid, and one that leads anywhere else is
+	// replaced and what it leads to is left as it is.
 	Write(ctx context.Context, id string, req WriteRequest) (int64, error)
 
 	// Mkdir creates a directory and the missing parents. An existing

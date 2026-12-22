@@ -59,7 +59,7 @@ const Shell = "/bin/sh"
 // contain takes the root, the path, and whether the last component is
 // followed. An operation that reads through a name follows it; one that
 // replaces or drops the name does not, because a link is the caller's own
-// name and what it points at is not what the operation touches. The probe
+// name, and a write that goes through one checks where it leads by itself. The probe
 // walks up to the deepest ancestor that exists, because a write names a file
 // that is not there yet.
 const preamble = `stat_record() {
@@ -143,11 +143,55 @@ printf '%s' "$size"`
 
 	// commitProgram puts the staged file in place under its mode. $2 is the
 	// staged name, $3 the destination, $4 the octal mode.
-	commitProgram = preamble + `contain "$root" "$2" 0
+	//
+	// A destination that is a link to a file of the workspace is written
+	// through. follow walks the links one at a time from the directory each is
+	// in, which it makes the shell's own, and ends in the directory of the
+	// file they lead to, checked by where the shell then is. From there on the
+	// program names nothing by a path, so no change to a path moves the write.
+	// realpath does not serve here: BusyBox resolves a link to a file that is
+	// not there yet against the shell's directory and not the link's.
+	//
+	// The staged file goes to that directory first, so the last step is a
+	// rename inside it. mv's -T keeps a name that became a directory from
+	// taking the file in. An image whose mv has no -T or that has no readlink,
+	// a directory that takes no file and a link that leads anywhere else leave
+	// the write to the link's own name, which it replaces.
+	commitProgram = preamble + `follow() {
+  cd -P "${1%/*}/" || return 1
+  file="${1##*/}"
+  links=0
+  while [ -L "./$file" ]; do
+    links=$((links+1))
+    [ "$links" -le 40 ] || return 1
+    to=$(readlink "./$file" && echo .) || return 1
+    to="${to%??}"
+    file="${to##*/}"
+    case "$to" in
+      /*) cd -P "${to%/*}/" || return 1 ;;
+      */*) cd -P "./${to%/*}" || return 1 ;;
+    esac
+  done
+  case "$file" in ""|.|..) return 1 ;; esac
+  here=$(pwd -P && echo .) || return 1
+  case "${here%??}" in
+    "$root"|"$root"/*) ;;
+    *) return 1 ;;
+  esac
+}
+contain "$root" "$2" 0
 contain "$root" "$3" 0
 [ -e "$2" ] || exit 11
 if [ -d "$3" ]; then rm -f -- "$2"; exit 12; fi
 chmod -- "$4" "$2" || { rm -f -- "$2"; exit 1; }
+if [ -L "$3" ] && follow "$3" 2>/dev/null; then
+  there="./${2##*/}.linked"
+  if mv -fT -- "$2" "$there" 2>/dev/null; then
+    mv -fT -- "$there" "./$file" || { rm -f -- "$there"; exit 1; }
+    exit 0
+  fi
+  rm -f -- "$there"
+fi
 mv -f -- "$2" "$3" || { rm -f -- "$2"; exit 1; }`
 
 	discardProgram = preamble + `contain "$root" "$2" 0

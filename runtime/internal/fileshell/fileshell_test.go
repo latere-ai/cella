@@ -295,6 +295,139 @@ func TestProgramsAgainstAFilesystem(t *testing.T) {
 		}
 	})
 
+	t.Run("CommitGoesThroughALink", func(t *testing.T) {
+		outside := filepath.Join(t.TempDir(), "file")
+		if err := os.WriteFile(outside, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// An mv that knows no -T leaves the write to the name.
+		plain := t.TempDir()
+		mv, err := exec.LookPath("mv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		stub := "#!/bin/sh\ncase \"$1\" in *T*) exit 1 ;; esac\nexec " + mv + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(plain, "mv"), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write("links/into/other", "old")
+		write("links/-into/other", "old")
+		write("links/into/below/other", "old")
+		for link, to := range map[string]string{"into/next": "later", "deep": "into/below"} {
+			if err := os.Symlink(to, filepath.Join(root, "links", link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, tc := range map[string]struct {
+			to, target string
+			through    bool
+			path       string
+		}{
+			"relative":           {to: "into/file", target: "into/file", through: true},
+			"beside":             {to: "file", target: "file", through: true},
+			"absolute":           {to: filepath.Join(root, "links", "into", "file"), target: "into/file", through: true},
+			"a dash":             {to: "-into/-file", target: "-into/-file", through: true},
+			"a trailing newline": {to: "into/line\n", target: "into/line\n", through: true},
+			"not there yet":      {to: "into/made", target: "into/made", through: true},
+			"by two, not there":  {to: "into/next", target: "into/later", through: true},
+			"up from a link":     {to: "deep/../made too", target: "into/made too", through: true},
+			"outside":            {to: outside, target: outside},
+			"no directory":       {to: "absent/file", target: "absent/file"},
+			"an mv without -T":   {to: "into/file", target: "into/file", path: plain},
+		} {
+			t.Run(name, func(t *testing.T) {
+				if tc.path != "" {
+					t.Setenv("PATH", tc.path+string(os.PathListSeparator)+os.Getenv("PATH"))
+				}
+				target := tc.target
+				if !filepath.IsAbs(target) {
+					target = filepath.Join(root, "links", target)
+				}
+				old := "old"
+				switch name {
+				case "not there yet", "by two, not there", "up from a link", "no directory":
+					old = ""
+				default:
+					if err := os.WriteFile(target, []byte(old), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				link := filepath.Join(root, "links", "link")
+				if err := os.Symlink(tc.to, link); err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = os.Remove(link) }()
+				staged := Staged(link, "TOKEN")
+				if out, code := shell(t, WriteBody(root, staged, 0), "new"); code != 0 {
+					t.Fatalf("the staged write printed %q and exited %d", out, code)
+				}
+				if _, code := shell(t, Commit(root, staged, link, 0o640), ""); code != 0 {
+					t.Fatalf("the commit exited %d", code)
+				}
+				info, err := os.Lstat(link)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if linked := info.Mode()&os.ModeSymlink != 0; linked != tc.through {
+					t.Errorf("the link stayed: %t, want %t", linked, tc.through)
+				}
+				body, err := os.ReadFile(target)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				if want := map[bool]string{true: "new", false: old}[tc.through]; string(body) != want {
+					t.Errorf("the target holds %q, want %q", body, want)
+				}
+				if tc.through {
+					if info, err = os.Stat(target); err != nil {
+						t.Fatal(err)
+					}
+					if info.Mode().Perm() != 0o640 {
+						t.Errorf("the target has %v", info.Mode())
+					}
+				}
+				for _, dir := range []string{"links", "links/into"} {
+					entries, err := os.ReadDir(filepath.Join(root, dir))
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, e := range entries {
+						if strings.HasPrefix(e.Name(), ".cella-write-") {
+							t.Errorf("the commit left %s in %s", e.Name(), dir)
+						}
+					}
+				}
+			})
+		}
+		link := filepath.Join(root, "links", "folder")
+		if err := os.Symlink("into", link); err != nil {
+			t.Fatal(err)
+		}
+		staged := Staged(link, "TOKEN")
+		if _, code := shell(t, WriteBody(root, staged, 0), "new"); code != 0 {
+			t.Fatalf("the staged write exited %d", code)
+		}
+		if _, code := shell(t, Commit(root, staged, link, 0o640), ""); code != ExitKind {
+			t.Errorf("a commit onto a link to a directory exited %d, want %d", code, ExitKind)
+		}
+		// A link that leads to itself ends the commit. GNU's mv replaces it
+		// and BusyBox's does not.
+		circle := filepath.Join(root, "links", "circle")
+		if err := os.Symlink("circle", circle); err != nil {
+			t.Fatal(err)
+		}
+		if _, code := shell(t, WriteBody(root, staged, 0), "new"); code != 0 {
+			t.Fatalf("the staged write exited %d", code)
+		}
+		_, code := shell(t, Commit(root, staged, circle, 0o640), "")
+		if body, err := os.ReadFile(circle); (code == 0) != (err == nil && string(body) == "new") {
+			t.Errorf("a commit onto a link that leads to itself exited %d and left %q: %v", code, body, err)
+		}
+		if _, err := os.Lstat(staged); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the commit left the staged file: %v", err)
+		}
+	})
+
 	t.Run("WriteStagesAndCommits", func(t *testing.T) {
 		p := write("bounded.txt", "before")
 		staged := Staged(p, "TOKEN")

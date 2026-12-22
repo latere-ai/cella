@@ -5,7 +5,6 @@ package native
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -108,7 +107,8 @@ func (f *rootedFile) Close() error { return errors.Join(f.File.Close(), f.root.C
 
 // Write stages the body beside its destination and renames it onto the name,
 // so a body that fails or passes the bound leaves the previous file whole. A
-// destination that is a symbolic link is replaced, never followed.
+// destination that is a symbolic link to a file of the workspace is written
+// through and stays a link; one that leads anywhere else is replaced.
 func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) (int64, error) {
 	root, rel, err := d.entry(ctx, id, req.Path, replaceName)
 	if err != nil {
@@ -125,17 +125,21 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 	if mode == 0 {
 		mode = driver.DefaultFileMode
 	}
-	temp := path.Join(path.Dir(rel), ".cella-write-"+rand.Text())
-	f, err := root.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	base, err := filepath.EvalSymlinks(root.Name())
+	if err != nil {
+		return 0, err
+	}
+	within := func(target string) string {
+		if under(target, base) {
+			return base
+		}
+		return ""
+	}
+	staged, err := hostfile.Stage(root, rel, within, nil)
 	if err != nil {
 		return 0, fileError(err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = root.Remove(temp)
-		}
-	}()
+	defer staged.Drop()
 	source := req.Body
 	if source == nil {
 		source = strings.NewReader("")
@@ -146,20 +150,19 @@ func (d *Driver) Write(ctx context.Context, id string, req driver.WriteRequest) 
 		// it without reading the rest of it.
 		body = io.LimitReader(body, req.MaxBytes+1)
 	}
-	n, err := io.Copy(f, body)
+	n, err := io.Copy(staged.File, body)
 	if err == nil && req.MaxBytes > 0 && n > req.MaxBytes {
 		err = fmt.Errorf("%w: %d bytes, the write allows %d", driver.ErrTooLarge, n, req.MaxBytes)
 	}
 	if err == nil {
-		err = f.Chmod(mode)
+		err = staged.File.Chmod(mode)
 	}
-	if err = errors.Join(err, f.Close()); err != nil {
+	if err = errors.Join(err, staged.File.Close()); err != nil {
 		return 0, fileError(err)
 	}
-	if err := root.Rename(temp, rel); err != nil {
+	if err := staged.Commit(); err != nil {
 		return 0, fileError(err)
 	}
-	committed = true
 	return n, nil
 }
 

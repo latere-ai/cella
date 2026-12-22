@@ -269,6 +269,11 @@ planted, is refused.
 A write is staged and renamed, so a body that ends early leaves the
 previous file as it was.
 
+A write to a symbolic link lands in the file the link leads to and the link
+stays, where that file is one you could write by its own path. A link that
+leads anywhere else is replaced by the file, and what it led to is left as
+it was. A link to a directory is refused.
+
 ### Ports
 
 | Route | Action | What it does |

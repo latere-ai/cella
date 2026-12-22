@@ -6,6 +6,7 @@ package runtimetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"slices"
@@ -376,4 +377,52 @@ func filesWhileStopped(t tb, open func() runtime.Driver, opts Options) {
 	waitPhase(t, d, id, runtime.Running)
 	out := script(t, d, opts, id, "cat late.txt")
 	expect(t, out == "while stopped", "the running sandbox reads %q", out)
+}
+
+// filesWriteThroughALink: a write to a link to a file of the workspace lands
+// in that file, as an editor's or a shell's does, and the link stays. A link
+// that leads out of the workspace is replaced instead, which FilesContainment
+// holds.
+func filesWriteThroughALink(t tb, open func() runtime.Driver, opts Options) {
+	d := open()
+	store := files(t, d)
+	const id = "sbx_cnf_files_link"
+	create(t, d, opts, runtime.CreateSpec{ID: id, Name: "files-link", Owner: "alice"})
+	script(t, d, opts, id, `mkdir -p conf "a dir" && echo old > conf/app && echo old > "a dir/file"
+ln -s conf/app beside && ln -s "$PWD/conf/app" absolute && ln -s beside chained && ln -s ../beside conf/up
+ln -s "a dir/file" spaced && ln -s conf/new unmade && ln -s near conf/by && ln -s conf folder && ln -s nowhere/file lost`)
+
+	for i, tc := range []struct{ link, target string }{
+		{"beside", "conf/app"},
+		{"absolute", "conf/app"},
+		{"chained", "conf/app"},
+		{"conf/up", "conf/app"},
+		{"folder/up", "conf/app"},
+		{"spaced", "a dir/file"},
+		{"unmade", "conf/new"},
+		{"conf/by", "conf/near"},
+	} {
+		want := fmt.Sprintf("write %d", i)
+		write(t, store, id, ws(tc.link), want, 0o640)
+		got := script(t, d, opts, id, `[ -L "`+tc.link+`" ] || echo "no link any more, and"; cat "`+tc.target+`"`)
+		expect(t, got == want, "a write to the link %s left %q in %s, want %q", tc.link, got, tc.target, want)
+		_, info := read(t, store, id, ws(tc.target))
+		expect(t, info.Mode.Perm() == 0o640, "a write to the link %s left %s with mode %v", tc.link, tc.target, info.Mode)
+	}
+
+	// A body that does not fit leaves the target as it was, and what a write
+	// staged is gone.
+	ctx := context.Background()
+	_, err := store.Write(ctx, id, runtime.WriteRequest{Path: ws("beside"), MaxBytes: 4, Body: strings.NewReader("too long")})
+	wantErr(t, err, runtime.ErrTooLarge, "Write past the bound to a link")
+	kept, _ := read(t, store, id, ws("conf/app"))
+	expect(t, kept == "write 4", "a refused write to a link left %q", kept)
+	entries, err := store.ReadDir(ctx, id, ws("conf"))
+	must(t, err, "ReadDir of the target's directory")
+	expect(t, slices.Equal(names(entries), []string{"app", "by", "near", "new", "up"}), "writes to links left %v beside their target", names(entries))
+
+	wantErr(t, errOf(store.Write(ctx, id, runtime.WriteRequest{Path: ws("folder"), Body: strings.NewReader("x")})), runtime.ErrInvalid, "Write to a link to a directory")
+	write(t, store, id, ws("lost"), "found", 0o644)
+	got := script(t, d, opts, id, "[ ! -L lost ] || echo still a link, and; cat lost")
+	expect(t, got == "found", "a write to a link that leads nowhere left %q", got)
 }

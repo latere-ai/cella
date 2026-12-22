@@ -213,6 +213,19 @@ func (d unstagedWriter) Write(ctx context.Context, id string, req runtime.WriteR
 	return d.Driver.Write(ctx, id, runtime.WriteRequest{Path: req.Path, Mode: req.Mode, Body: body})
 }
 
+// linkReplacer puts a written file where a link was, and leaves the file the
+// link led to as it was, so the link's readers and its target's part ways.
+type linkReplacer struct{ *native.Driver }
+
+func (d linkReplacer) Write(ctx context.Context, id string, req runtime.WriteRequest) (int64, error) {
+	aside := req.Path + ".aside"
+	n, err := d.Driver.Write(ctx, id, runtime.WriteRequest{Path: aside, Mode: req.Mode, MaxBytes: req.MaxBytes, Body: req.Body})
+	if err != nil {
+		return n, err
+	}
+	return n, d.Move(ctx, id, aside, req.Path)
+}
+
 // staleTokenLiar projects the token a create carried and drops every
 // re-projection, which is the shape of a driver that leaves a workload
 // holding an expired identity.
@@ -335,6 +348,12 @@ func TestConformanceCatchesAFalseCapability(t *testing.T) {
 			kase:  "FilesWriteBound",
 			wrap:  func(d *native.Driver) runtime.Driver { return unstagedWriter{d} },
 			wants: "a refused write left",
+		},
+		{
+			name:  "AWriteThatReplacesALink",
+			kase:  "FilesWriteThroughALink",
+			wrap:  func(d *native.Driver) runtime.Driver { return linkReplacer{d} },
+			wants: "a write to the link beside left",
 		},
 		{
 			name:  "ASizeDeclaredAndRefused",

@@ -173,3 +173,73 @@ func TestAFolderAboveADeniedPathStays(t *testing.T) {
 		t.Errorf("removing a folder that holds nothing denied: %v", err)
 	}
 }
+
+// TestAWriteGoesThroughALinkOnlyWhereAWriteMay: a link in the workspace takes
+// a write to the file it leads to where that file could be written by its own
+// path, the sandbox's scratch directories included. A link to a denied path,
+// to a folder the host grants read-only and to one it does not grant is
+// replaced, and the file it led to stays as it was.
+func TestAWriteGoesThroughALinkOnlyWhereAWriteMay(t *testing.T) {
+	shim(t)
+	h := newHost(t)
+	d := h.open(t, Options{Deny: []string{"~/project/secret.txt", "~/project/vault", "~/project/later"}, Lookup: os.LookupEnv})
+	const id = "sbx_through"
+	sandbox(t, d, driver.CreateSpec{ID: id, Workspace: driver.Workspace{Path: h.project, Host: h.project}})
+	state, err := d.Inspect(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"vault", "open"} {
+		if err := os.Mkdir(filepath.Join(h.project, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scratch := filepath.Join(state.Paths.Tmp, "file")
+	outside := filepath.Join(h.home, "elsewhere.txt")
+	for _, p := range []string{filepath.Join(h.project, "vault", "key"), filepath.Join(h.project, "open", "file"), scratch, outside} {
+		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		target  string
+		through bool
+	}{
+		"in the workspace":        {filepath.Join(h.project, "open", "file"), true},
+		"in the scratch":          {scratch, true},
+		"denied":                  {filepath.Join(h.project, "secret.txt"), false},
+		"in a denied folder":      {filepath.Join(h.project, "vault", "key"), false},
+		"denied, not there yet":   {filepath.Join(h.project, "later"), false},
+		"in a read-only grant":    {filepath.Join(h.docs, "readme.txt"), false},
+		"in a folder not granted": {outside, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, err := os.ReadFile(tc.target)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			link := filepath.Join(h.project, "link")
+			if err := os.Symlink(tc.target, link); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.Remove(link) }()
+			if _, err := d.Write(t.Context(), id, driver.WriteRequest{Path: link, Body: strings.NewReader("written")}); err != nil {
+				t.Fatal(err)
+			}
+			info, err := os.Lstat(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := os.ReadFile(tc.target)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			if linked := info.Mode()&os.ModeSymlink != 0; linked != tc.through {
+				t.Errorf("the link stayed: %t, want %t", linked, tc.through)
+			}
+			if want := map[bool]string{true: "written", false: string(before)}[tc.through]; string(after) != want {
+				t.Errorf("the target holds %q, want %q", after, want)
+			}
+		})
+	}
+}

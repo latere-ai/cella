@@ -497,6 +497,7 @@ is skipped and reported:
 | `TarOutAndIn` | round trip of a tree; with `Files`, while `Stopped` |
 | `FilesRoundTrip`, `FilesListOrder`, `FilesMutate` | one file written, stat'd, listed, read back with its mode and its exact name; a listing sorted by name with every field; mkdir, remove and move, with a move onto a directory refused |
 | `FilesContainment`, `FilesExactNames`, `FilesWriteBound`, `FilesWhileStopped` | traversal, an absolute path outside and a link out of the workspace refused; a name with spaces, unicode, a percent sign, a pipe or a newline round tripped exactly; a body past the bound refused with the previous file intact; on a stopped sandbox every operation works or answers `ErrNotRunning` |
+| `FilesWriteThroughALink` | a write to a link lands in the file the link leads to, there or not, and the link stays; a link to a directory is refused, and one that leads nowhere is replaced |
 | `TouchStampsActivity` | `last-activity-at` advances |
 | `WatchDeliversEveryTransition` | every phase change of a lifecycle arrives as an `Event`; a `relist` follows a closed channel |
 | `AttachRoundTrip`, `AttachResize`, `AttachCloseEndsTheStream` | bytes both ways and the exit code; a resize reaches the PTY; after `Close` the stream is over for its caller, whether or not the engine under the driver also ends the process |
