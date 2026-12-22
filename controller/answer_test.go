@@ -309,6 +309,132 @@ func TestTheLoopRealizesWhatARestartLeft(t *testing.T) {
 	})
 }
 
+// heedless is a driver whose create finishes whatever became of the call that
+// asked for it, as one across an engine's or a cluster's interface can, and
+// which keeps how it found that call.
+type heedless struct {
+	gated
+	call chan error
+}
+
+func (d heedless) Create(ctx context.Context, s driver.CreateSpec) (driver.Ref, error) {
+	d.entered <- s.ID
+	<-d.release
+	d.call <- ctx.Err()
+	return d.fakeDriver.Create(context.WithoutCancel(ctx), s)
+}
+
+// TestADeleteDoesNotCrossTheCreateItOvertakes: a delete, a delete of the
+// parent or a deadline that reaches a sandbox while the driver creates it
+// answers at once and neither ends that call nor asks the driver to delete
+// anything beside it. The row says Deleting for as long as the driver may
+// still make the sandbox, ticks of the reaper included. Once the create has
+// returned, what it made goes, then the row with its map and its identity, and
+// the pass goes on to the next sandbox.
+func TestADeleteDoesNotCrossTheCreateItOvertakes(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		reason string
+		end    func(t *testing.T, c *Controller, clock *fakeClock, parent, id string)
+	}{
+		{"a request", "", func(t *testing.T, c *Controller, _ *fakeClock, _, id string) {
+			if gone, err := c.Act(t.Context(), id, "delete"); err != nil || gone.Status.Phase != PhaseDeleting {
+				t.Errorf("the delete answered %s and %v, want Deleting", gone.Status.Phase, err)
+			}
+		}},
+		{"its parent's delete", ReasonParent, func(t *testing.T, c *Controller, _ *fakeClock, parent, _ string) {
+			if _, err := c.Act(t.Context(), parent, "delete"); err != nil {
+				t.Errorf("the delete of the parent: %v", err)
+			}
+		}},
+		{"its deadline", ReasonExpired, func(t *testing.T, c *Controller, clock *fakeClock, _, id string) {
+			clock.Advance(time.Hour)
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			if err := c.deleteLocked(t.Context(), "default", id, ReasonExpired); err != nil {
+				t.Errorf("the deadline's delete: %v", err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newClock()
+			gw, tokens, events := &gateway{}, newTokens(clock, 3*time.Hour), &actRecorder{}
+			fake := newDriver(clock)
+			c, _, _ := newFakeOver(t, Options{Egress: gw, Tokens: tokens, Events: events}, fake, clock)
+			parent, err := realized(t.Context(), c, root("planner", 2, 1), "alice", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := heedless{gated{fakeDriver: fake, entered: make(chan string, 2), release: make(chan struct{})}, make(chan error, 2)}
+			c.setDriver("default", d)
+			answered, err := c.Spawn(t.Context(), child("worker", 0, 0), parent, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := answered.Status.ID
+			done := pass(t, c)
+			<-d.entered
+			next := workspace()
+			next.Metadata.Name = "next"
+			after, err := c.Create(t.Context(), next, "bob", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			within(t, "the delete", func() {
+				tc.end(t, c, clock, parent.Status.ID, id)
+				reap(t, c, 2)
+			})
+			held, err := c.Get(t.Context(), id, "alice")
+			if err != nil || held.Status.Phase != PhaseDeleting || held.Status.Reason != tc.reason {
+				t.Fatalf("while the driver makes the sandbox its row is %s %q: %v, want Deleting %q", held.Status.Phase, held.Status.Reason, err, tc.reason)
+			}
+			if _, deletes, _ := d.acted(); slices.Contains(deletes, id) {
+				t.Fatal("the driver was asked to delete the sandbox while it was still creating it")
+			}
+			close(d.release)
+			if err := <-d.call; err != nil {
+				t.Errorf("the delete ended the driver's create: %v", err)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fake.Inspect(t.Context(), id); !errors.Is(err, driver.ErrNotFound) {
+				t.Fatalf("the object the create made outlived the delete: %v", err)
+			}
+			if _, err := c.Get(t.Context(), id, "alice"); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("the deleted sandbox reads %v", err)
+			}
+			if _, revoked, _ := tokens.read(); !slices.Contains(revoked, "jti-2") {
+				t.Fatalf("revoked %v, want the create's identity", revoked)
+			}
+			gw.mu.Lock()
+			purged := slices.Clone(gw.purged)
+			gw.mu.Unlock()
+			if !slices.Contains(purged, egress.Principal(id)) {
+				t.Fatalf("purged %v, want the deleted sandbox's principal", purged)
+			}
+			if n := len(events.of(MutationDeleted)); tc.reason != ReasonParent && n != 1 {
+				t.Fatalf("%d sandbox.deleted, want one", n)
+			}
+			schedule(t, c)
+			if got := read(t, c, after.Status.ID).Status.Phase; got != driver.Running {
+				t.Fatalf("the sandbox created next is %s, want Running", got)
+			}
+		})
+	}
+}
+
+// mustPlace creates one sandbox and leaves it placed for the next pass.
+func mustPlace(t *testing.T, c *Controller) string {
+	t.Helper()
+	answered, err := c.Create(t.Context(), workspace(), "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return answered.Status.ID
+}
+
 // TestDeleteDuringACreate: a delete before the pass takes the sandbox leaves
 // no driver object ever made; a delete while the driver creates answers
 // Deleting at once, and the settle removes the object the create made, purges
@@ -478,29 +604,23 @@ func TestAFailedStatusWriteLeavesTheCreatePlaced(t *testing.T) {
 	}
 }
 
-// TestADeleteThatFailsDuringACreateKeepsTheRow: a delete whose driver call
-// fails while the create is in flight leaves the row Deleting, the settle
-// leaves the object to the delete, and the retried delete removes it.
+// TestADeleteThatFailsDuringACreateKeepsTheRow: a delete of a sandbox whose
+// create is in flight is taken, and where the driver then refuses it the pass
+// reports that and the row stays Deleting, until the retried delete removes
+// the object.
 func TestADeleteThatFailsDuringACreateKeepsTheRow(t *testing.T) {
 	clock := newClock()
 	d := newGated(clock)
 	c := withDriver(t, newDurable(true), d, clock, Options{})
-	answered, err := c.Create(t.Context(), workspace(), "alice", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := answered.Status.ID
+	id := mustPlace(t, c)
 	done := pass(t, c)
 	<-d.entered
-	d.set(func(d *fakeDriver) { d.deleteErr = errors.New("the runtime is restarting") })
-	within(t, "the delete", func() {
-		if _, err := c.Act(t.Context(), id, "delete"); err == nil {
-			t.Error("a delete the driver refused was reported as a success")
-		}
-	})
+	restarting := errors.New("the runtime is restarting")
+	d.set(func(d *fakeDriver) { d.deleteErr = restarting })
+	within(t, "the delete", func() { deleteSandbox(t, c, id) })
 	close(d.release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; !errors.Is(err, restarting) {
+		t.Fatalf("the pass answered %v, want the driver's refusal", err)
 	}
 	got, err := c.Get(t.Context(), id, "alice")
 	if err != nil || got.Status.Phase != PhaseDeleting {

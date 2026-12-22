@@ -281,7 +281,8 @@ type Controller struct {
 	// realizing is every sandbox whose driver create the scheduler loop has
 	// in flight with the controller's lock released. A start, a stop or a
 	// re-minted identity for one of them is refused rather than crossing the
-	// create; a delete is taken, and the settle removes what the create made.
+	// create; a delete is taken, and the settle removes what the create made
+	// and then the row.
 	realizing map[string]struct{}
 	// origins is the context of the request whose create placed a sandbox,
 	// kept until the loop realizes it. Its values are the caller's: the
@@ -1094,10 +1095,9 @@ func (c *Controller) settleCreate(ctx context.Context, id string, d driver.Drive
 	cur, held := c.objects[id]
 	switch {
 	case !held:
-		// A delete, a cascade or a deadline ended the sandbox during the
-		// call, and its driver call may have run before the create made
-		// anything. What the create made goes now, with the map and the
-		// identity it was given.
+		// The sandbox's worker environment was deleted during the call, and
+		// its row with it. What the create made goes now, with the map and
+		// the identity it was given.
 		gone := d.Delete(ctx, id)
 		if errors.Is(gone, driver.ErrNotFound) {
 			gone = nil
@@ -1105,10 +1105,12 @@ func (c *Controller) settleCreate(ctx context.Context, id string, d driver.Drive
 		c.purgeEgress(ctx, id)
 		return errors.Join(gone, c.revokeToken(ctx, token), c.revokeToken(ctx, previous))
 	case cur.Status.Phase == PhaseDeleting:
-		// A delete is in flight and its driver call failed. The row is
-		// the delete's, and the retried delete removes the object and ends
-		// the identity the row names.
-		return created
+		// A delete, a cascade or a deadline took the sandbox during the call
+		// and left the driver to this settle, so the two never cross. What
+		// the create made goes now, and the row that owns it after it. A
+		// driver that refuses leaves the row Deleting, and the reaper runs
+		// the delete again.
+		return errors.Join(created, c.revokeToken(ctx, previous), c.deleteOne(ctx, &cur))
 	case created != nil:
 		c.purgeEgress(ctx, id)
 		if refusedBy, ok := hostRefusal(cur, created, c.clock.Now()); ok {
@@ -1568,8 +1570,19 @@ func (c *Controller) Act(ctx context.Context, id, verb string) (v1.Sandbox, erro
 // bookkeeping, the gateway's map, the identity, the ledger row and the
 // desired row. A sandbox the driver no longer has is already ended by the
 // driver's lights, so its absence is not an error.
+//
+// A sandbox whose create the scheduler loop has in flight keeps its Deleting
+// row, and that create's settle deletes what it made and then the row. A
+// delete sent beside the create could take the workspace from under a workload
+// about to start, which then never does, and would leave whatever is made next
+// with no row that owns it. The create is not cancelled either: a cancelled
+// call returns while the engine, the cluster or the worker behind it may still
+// carry it out.
 func (c *Controller) deleteOne(ctx context.Context, obj *v1.Sandbox) error {
 	id := obj.Status.ID
+	if _, busy := c.realizing[id]; busy {
+		return nil
+	}
 	d, err := c.driverFor(obj.Status.Environment)
 	if err != nil {
 		return err

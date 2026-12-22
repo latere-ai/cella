@@ -129,8 +129,8 @@ replica's next pass, at most `CELLA_SCHEDULE_INTERVAL`.
 
 | The row | What `realize` does |
 |---|---|
-| gone: a delete, a cascade or a deadline ended it during the call | deletes the driver's object, purges the principal from the gateways, revokes the token it minted; nothing is written |
-| `Deleting`: a delete is in flight and its driver call failed | nothing: the retried delete removes the object |
+| gone: its worker environment was deleted during the call | deletes the driver's object, purges the principal from the gateways, revokes the token it minted; nothing is written |
+| `Deleting`: a delete, a cascade or a deadline took it during the call | deletes the driver's object and then ends the row as a delete does; a driver that refuses leaves the row `Deleting` for the reaper's retry |
 | otherwise | writes `Scheduled True Placed` and what the read reported onto the row as it stands, as `sandbox.started`, `sandbox.failed` or `sandbox.status` by the phase; records `sandbox.spawned` on the parent of a spawn; revokes the token a previous run minted |
 
 The row as it stands keeps whatever changed during the call: an apply's
@@ -165,7 +165,7 @@ write left it, and the next process realizes it.
 | Act | Before the pass takes the row | During the driver call |
 |---|---|---|
 | A read of the object, a list | `Pending`, without asking the driver | `Pending`, without asking the driver, even where the driver already runs the workload |
-| `DELETE` | `202` with `Deleting`; the row is gone before the pass reads it, and no driver object is made | `202` with `Deleting`; the delete asks the driver to remove whatever exists, and the pass removes what its create made after |
+| `DELETE` | `202` with `Deleting`; the row is gone before the pass reads it, and no driver object is made | `202` with `Deleting`; the delete asks the driver for nothing while it creates, and the row, with its name, goes once the create has returned and the pass has removed what it made |
 | `POST .../stop`, `.../start` | `phase_conflict`: the sandbox is `Pending` | `phase_conflict`, without asking the driver |
 | `PUT` of the name | applied to the row | applied to the row; the pass keeps it |
 | A second create | answers at once and is realized on the same or the next pass | answers at once, since no lock is held across the call |
@@ -278,7 +278,7 @@ A watch that writes the driver's later phases without a read.
 | A fresh controller over a store holding a placed, unrealized sandbox realizes it on the loop's first pass: with no driver object it creates one; with one, `ErrAlreadyExists` takes it, projects a new token and revokes the `jti` the first process minted | `TestTheLoopRealizesWhatARestartLeft` | built |
 | A loop that stops while the driver creates writes nothing after the call, the row stays placed with its boundary record and identity, and the next pass creates the sandbox and revokes the stopped pass's identity | `TestAStoppedLoopLeavesTheCreateToTheNext` | built |
 | A status write the store refuses ends the pass before the driver is asked, with the identity revoked, and the next pass creates the sandbox | `TestAFailedStatusWriteLeavesTheCreatePlaced` | built |
-| A delete before the pass leaves no driver object; a delete during the driver call answers `Deleting` at once and the settle removes the object the create made and revokes its token; a delete whose driver call fails leaves the row `Deleting` for the retry | `TestDeleteDuringACreate`, `TestADeleteThatFailsDuringACreateKeepsTheRow` | built |
+| A delete before the pass leaves no driver object; a delete, a cascade or a deadline during the driver call leaves the row `Deleting` at once and asks the driver for nothing beside the create, and the settle removes the object the create made, then the row, and revokes its token; a driver that then refuses the delete leaves the row `Deleting` for the retry | `TestDeleteDuringACreate`, `TestADeleteDoesNotCrossTheCreateItOvertakes`, `TestADeleteThatFailsDuringACreateKeepsTheRow` | built |
 | Stop and start are `phase_conflict` before the pass and during the driver call, and the driver is not asked | `TestStopDuringACreate` | built |
 | An apply during the driver call keeps its specification, and the settle writes the phase onto it | `TestAnApplyDuringACreateIsKept` | built |
 | A read during the driver call answers `Pending` where the driver already runs the workload, and `Running` once the create's own read is written | `TestAReadDuringACreateSaysPending` | built |
