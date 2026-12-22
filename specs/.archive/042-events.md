@@ -136,7 +136,7 @@ arrives with that route, because the paths an apply changed are the
 route's to name and nothing else in this slice knows them.
 
 A driver names failures the enum does not have: the native backend
-writes `ProcessUnrecoverable` and `LogWriteFailed`. The enum is closed,
+writes `LogWriteFailed`. The enum is closed,
 so a reason outside it becomes `DriverFailed` on a terminal transition
 and is dropped on one that is not, and the sandbox's own status keeps
 the driver's word for it.

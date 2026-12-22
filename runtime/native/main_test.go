@@ -118,29 +118,84 @@ func TestMainExitStatusAndLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestLostMainCannotRestart(t *testing.T) {
-	d, root := fresh(t)
-	create(t, d, "one")
-	r, err := d.load("one")
-	check(t, err)
-	r.Command = []string{"sh"}
-	r.PID = 999999
-	check(t, d.save("one", r))
-	reopened, err := New(root)
-	check(t, err)
-	state, err := reopened.Inspect(context.Background(), "one")
-	check(t, err)
-	if state.Phase != "Lost" || state.Reason != "ProcessUnrecoverable" {
-		t.Fatal(state)
+
+// TestAMainProcessACrashEndedStartsAgainOnItsFiles: a sandbox whose main
+// process ran when its server ended without stopping it is Failed with reason
+// Lost and the instant it was found, on every later opening too, and so is one
+// an earlier version saved as Lost. Its workspace is as the process left it,
+// and a start runs the command again on it. A stop and a delete take it as
+// they take any failed one.
+func TestAMainProcessACrashEndedStartsAgainOnItsFiles(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		phase  v1.SandboxPhase
+		reason string
+	}{
+		{"running when the server ended", driver.Running, ""},
+		{"saved as lost by an earlier version", driver.Lost, "ProcessUnrecoverable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, root := fresh(t)
+			create(t, d, "one")
+			kept := filepath.Join(root, "one", "workspace", "kept")
+			check(t, os.WriteFile(kept, []byte("written before the crash"), 0o600))
+			r, err := d.load("one")
+			check(t, err)
+			r.Command = []string{"sh", "-c", "cat kept; sleep 60"}
+			r.PID = 999999
+			r.State.Phase, r.State.Reason = tc.phase, tc.reason
+			check(t, d.save("one", r))
+
+			before := time.Now().UTC()
+			reopened, err := New(root)
+			check(t, err)
+			found, err := reopened.Inspect(ctx, "one")
+			check(t, err)
+			if found.Phase != driver.Failed || found.Reason != "Lost" || found.ExitCode != nil || found.StoppedAt.Before(before) {
+				t.Fatalf("after the crash the sandbox reads %+v, want Failed with reason Lost, a stop time and no exit code", found)
+			}
+			check(t, reopened.Close())
+			again, err := New(root)
+			check(t, err)
+			t.Cleanup(func() { _ = again.Close() })
+			if state, err := again.Inspect(ctx, "one"); err != nil || state.Phase != driver.Failed || !state.StoppedAt.Equal(found.StoppedAt) {
+				t.Fatalf("a second opening reads %+v: %v, want what the first one wrote", state, err)
+			}
+
+			check(t, again.Start(ctx, "one"))
+			started := waitState(t, again, "one", driver.Running)
+			if started.Reason != "" || !started.StoppedAt.IsZero() {
+				t.Fatalf("the started sandbox reads %+v, want nothing left of the crash", started)
+			}
+			logs, err := again.Logs(ctx, "one", driver.LogsRequest{Follow: true})
+			check(t, err)
+			output := make([]byte, len("written before the crash"))
+			_, err = io.ReadFull(logs, output)
+			check(t, err)
+			check(t, logs.Close())
+			if string(output) != "written before the crash" {
+				t.Fatalf("the command read %q in its workspace", output)
+			}
+
+			check(t, again.Close())
+			r, err = again.load("one")
+			check(t, err)
+			r.State.Phase = tc.phase
+			check(t, again.save("one", r))
+			last, err := New(root)
+			check(t, err)
+			t.Cleanup(func() { _ = last.Close() })
+			check(t, last.Stop(ctx, "one"))
+			if state, err := last.Inspect(ctx, "one"); err != nil || state.Phase != driver.Stopped {
+				t.Fatalf("the stopped sandbox reads %+v: %v", state, err)
+			}
+			check(t, last.Delete(ctx, "one"))
+			if _, err := os.Stat(filepath.Join(root, "one")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the deleted sandbox left its directory: %v", err)
+			}
+		})
 	}
-	if err = reopened.Start(context.Background(), "one"); !errors.Is(err, driver.ErrUnsupported) {
-		t.Fatal(err)
-	}
-	if err = reopened.Stop(context.Background(), "one"); !errors.Is(err, driver.ErrUnsupported) {
-		t.Fatal(err)
-	}
-	check(t, reopened.Delete(context.Background(), "one"))
-	check(t, reopened.Close())
 }
 func TestCompletedExecTerminatesDetachedChildren(t *testing.T) {
 	d, root := fresh(t)

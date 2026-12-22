@@ -6,9 +6,11 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -479,11 +481,10 @@ func TestAStoreThatDoesNotAnswerUsesUpNoAttempt(t *testing.T) {
 	}
 }
 
-// lose has the driver report a sandbox Lost and go on listing it, which is
-// the native driver after its process restarted and a cluster whose volume
-// behind the workspace claim is gone.
+// lose has the driver report a sandbox Lost and go on listing it, which is a
+// cluster where the volume behind the workspace claim is gone.
 func lose(d *fakeDriver, id string) {
-	endWorkload(d, id, driver.Lost, "ProcessUnrecoverable", nil)
+	endWorkload(d, id, driver.Lost, "ClaimLost", nil)
 }
 
 // TestASandboxReportedLostIsReapedAfterTheGrace: a sandbox its driver lists
@@ -625,43 +626,65 @@ func TestASandboxBrieflyReportedLostIsLeftAlone(t *testing.T) {
 	}
 }
 
-// TestAMainProcessLostWithItsServerIsRecovered drives the rule over the
-// native driver: a second driver opened on the files of one whose process is
-// gone reports the main process Lost, and the next tick runs it again under
-// the same id.
-func TestAMainProcessLostWithItsServerIsRecovered(t *testing.T) {
-	root, left := t.TempDir(), t.TempDir()
-	first, err := native.New(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = first.Close() })
-	clock, st := newClock(), newDurable(true)
-	c := withDriver(t, st, first, clock, Options{})
-	job := workspace()
-	job.Spec.Command = []string{"sleep", "60"}
-	obj, err := realized(t.Context(), c, job, "alice", 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := obj.Status.ID
-	if err := os.CopyFS(left, os.DirFS(root)); err != nil {
-		t.Fatal(err)
-	}
-	second, err := native.New(left)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = second.Close() })
-	if state, err := second.Inspect(t.Context(), id); err != nil || state.Phase != driver.Lost {
-		t.Fatalf("the reopened driver reports %s: %v, want Lost", state.Phase, err)
-	}
-	c.setDriver("default", second)
+// TestAMainProcessLostWithItsServerKeepsItsFiles drives the pass over the
+// native driver: a second driver opened on the files of one that ended without
+// stopping its main process reports the sandbox Failed with reason Lost, with
+// a database and without one. The end is recorded once, which ends the
+// sandbox's usage, and no grace that passes deletes it or makes it again. Its
+// files stay, and a start runs the command again on them.
+func TestAMainProcessLostWithItsServerKeepsItsFiles(t *testing.T) {
+	for _, durable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("durable=%t", durable), func(t *testing.T) {
+			root, left := t.TempDir(), t.TempDir()
+			first, err := native.New(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = first.Close() })
+			clock, st := newClock(), newDurable(durable)
+			c := withDriver(t, st, first, clock, Options{LostGrace: time.Minute})
+			job := workspace()
+			job.Spec.Command = []string{"sleep", "60"}
+			obj, err := realized(t.Context(), c, job, "alice", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := obj.Status.ID
+			if err := os.WriteFile(filepath.Join(root, id, "workspace", "kept"), []byte("mine"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.CopyFS(left, os.DirFS(root)); err != nil {
+				t.Fatal(err)
+			}
+			second, err := native.New(left)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = second.Close() })
+			c.setDriver("default", second)
 
-	reap(t, c, 1)
-	state, err := second.Inspect(t.Context(), id)
-	if got := read(t, c, id).Status.Phase; err != nil || state.Phase != driver.Running || got != driver.Running {
-		t.Fatalf("the driver reports %s (%v) and the record %s, want both Running; journal %v", state.Phase, err, got, st.mutations(id))
+			for range 3 {
+				reap(t, c, 1)
+				clock.Advance(time.Hour)
+			}
+			if got := read(t, c, id).Status; got.Phase != PhaseFailed || got.Reason != ReasonLost || got.ExitCode != nil {
+				t.Fatalf("the record says %s %q with exit code %v, want Failed Lost and none", got.Phase, got.Reason, got.ExitCode)
+			}
+			want := []string{MutationCreated, MutationStatus, MutationStarted, MutationFailed}
+			if got := st.mutations(id); !slices.Equal(got, want) {
+				t.Fatalf("the journal reads %v, want %v", got, want)
+			}
+			started, err := c.Start(t.Context(), id, 0)
+			if err != nil || started.Status.Phase != driver.Running {
+				t.Fatalf("the start answered %s: %v, want Running", started.Status.Phase, err)
+			}
+			if state, err := second.Inspect(t.Context(), id); err != nil || state.Phase != driver.Running {
+				t.Fatalf("the driver reports %s after the start: %v", state.Phase, err)
+			}
+			if kept, err := os.ReadFile(filepath.Join(left, id, "workspace", "kept")); err != nil || string(kept) != "mine" {
+				t.Fatalf("the workspace holds %q: %v, want the file written before the crash", kept, err)
+			}
+		})
 	}
 }
 

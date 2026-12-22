@@ -88,13 +88,11 @@ Restarting `cellad` with the same data directory keeps every sandbox and
 its owner. Without `CELLA_DB_URL` the state is a snapshot under the data
 directory that one process holds a lock on, so run one server against
 it. The native runtime does not reattach to processes after a crash of
-`cellad`: their sandboxes become `Lost`, a restart of them is refused,
-and a process that survived is yours to stop. A lost sandbox is deleted
-with its files once `CELLA_LOST_GRACE` has passed, ten minutes unless
-you set it, so copy what you need before then; with `CELLA_DB_URL` it is
-made again at once, with an empty workspace, and its command runs again
-beside a process that survived. An orderly shutdown stops and reaps every
-main process.
+`cellad`: their sandboxes become `Failed` with reason `Lost`. Their files
+stay, and `start` runs the command again on them. A process that survived
+the crash is yours to stop, and to stop first, since the start runs the
+command beside it. An orderly shutdown stops and reaps every main
+process.
 
 ## What the native runtime takes from a manifest
 

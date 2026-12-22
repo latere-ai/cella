@@ -51,6 +51,11 @@ var _ driver.Attacher = (*Driver)(nil)
 var _ driver.Dialer = (*Driver)(nil)
 var validID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
+// New opens the driver on its root. A sandbox whose main process ran when the
+// last driver on the root ended without stopping it is Failed with reason Lost
+// from here on: nothing reports to this driver how that process ended, or
+// whether it has. Its workspace is as the process left it, and a start runs
+// its command again there.
 func New(root string) (*Driver, error) {
 	if root == "" {
 		return nil, fmt.Errorf("%w: root is required", driver.ErrInvalid)
@@ -81,9 +86,11 @@ func New(root string) (*Driver, error) {
 		if err != nil {
 			return nil, err
 		}
-		if len(r.Command) > 0 && r.State.Phase == driver.Running {
-			r.State.Phase = driver.Lost
-			r.State.Reason = "ProcessUnrecoverable"
+		// A record that says Lost is one v0.27.0 or an earlier version saved
+		// for the same case.
+		if r.State.Phase == driver.Lost || len(r.Command) > 0 && r.State.Phase == driver.Running {
+			r.State.Phase, r.State.Reason, r.State.ExitCode = driver.Failed, "Lost", nil
+			r.State.StoppedAt = time.Now().UTC()
 			if err := d.save(entry.Name(), r); err != nil {
 				return nil, err
 			}
@@ -298,9 +305,6 @@ func (d *Driver) Start(ctx context.Context, id string) error {
 	if r.State.Phase == driver.Running {
 		return nil
 	}
-	if r.State.Phase == driver.Lost {
-		return driver.ErrUnsupported
-	}
 	if len(r.Command) > 0 {
 		return d.startMainLocked(ctx, id, &r)
 	}
@@ -319,9 +323,6 @@ func (d *Driver) Stop(ctx context.Context, id string) error {
 	r, err := d.load(id)
 	if err != nil {
 		return err
-	}
-	if r.State.Phase == driver.Lost {
-		return driver.ErrUnsupported
 	}
 	if main := d.mains[id]; main != nil {
 		main.stopping = true

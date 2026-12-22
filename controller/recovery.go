@@ -37,8 +37,7 @@ func recoveryBackoff(attempt int) time.Duration {
 
 // vanished is the lost rule's input: the desired sandboxes of this environment
 // with no counterpart in what the driver just listed, or with one the driver
-// itself reports Lost: a native main process that ended with the server that
-// started it, or a workspace claim whose volume is gone.
+// itself reports Lost, which is one whose workspace claim lost its volume.
 //
 // A sandbox in Pending, Queued, Failed or Deleting is never lost. Pending and
 // Queued have not reached the driver, Failed never will, and Deleting is this

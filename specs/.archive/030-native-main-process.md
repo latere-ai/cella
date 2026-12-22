@@ -41,9 +41,11 @@ bounded to 256 KiB, above the maximum record produced by the process copier.
 
 The native driver remains isolation none and Detach false. This slice does not
 recover an active process after an unexpected daemon crash. A persisted Running
-main-process record becomes Lost with reason ProcessUnrecoverable on reopening;
-start and stop refuse that record so no duplicate is launched. Operators must
-terminate any surviving process themselves; delete only removes the stale record.
+main-process record becomes Failed with reason Lost and a stop time on reopening,
+as does one an earlier version saved as Lost. Its workspace stays, and start runs
+the command again on it. Operators must terminate any surviving process
+themselves, before a start, which runs the command beside it; delete removes the
+record and the workspace and ends no process the driver did not start.
 Orderly Close cancels and reaps every process and persists Stopped first.
 Image resolution, resource enforcement, PTY and detached recovery remain in spec 004.
 
@@ -52,7 +54,8 @@ Image resolution, resource enforcement, PTY and detached recovery remain in spec
 - E2E: command starts, output is observable, stop reaps, restart reruns, delete
   removes the workspace; natural success and nonzero exits preserve exit codes.
 - Closing waits for persisted completion; reopen after orderly close succeeds;
-  reopening a stale main process reports Lost and refuses restart.
+  reopening a stale main process reports Failed with reason Lost, keeps its
+  workspace and restarts on it.
 - Logs tests cover since, tail lines, follow, cancellation and read errors.
 - A child left by a completed exec is terminated, demonstrated by a regression
   test which fails without group cleanup.
@@ -65,8 +68,8 @@ host command construction, environment merging, process-group cancellation and
 single execution reaper introduced in spec 025. Main processes persist their
 restart argv, timestamps, exit reason and exit code. They outlive HTTP request
 cancellation; orderly shutdown waits for their stored terminal state and reports
-persistence failures. Unexpected restart exposes Lost without trusting a reused
-PID or launching a duplicate. Image-based launches and detached recovery remain
+persistence failures. Unexpected restart exposes Failed with reason Lost without
+trusting a reused PID, and launches nothing until a start asks for it. Image-based launches and detached recovery remain
 unimplemented parts of spec 004.
 
 Logs capture both output streams in serialized timestamped records. Snapshot,

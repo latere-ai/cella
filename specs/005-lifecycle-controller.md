@@ -330,12 +330,17 @@ lists it, and every desired sandbox its driver does not hold is
 `Lost` and enters the lost rule from that tick.
 
 A sandbox its driver lists and reports `Lost` itself is lost in the
-same way: a native main process that ended with the server that started
-it, or a workspace claim whose volume is gone. It takes the same rule,
-the same grace and the same recovery. `sandbox.lost` ends what a meter
-counts, so in both cases the sandbox is read again under the
-controller's lock first, and a read that fails, or that finds it in any
-other phase, writes nothing.
+same way: its workspace claim is there and the volume behind it is gone.
+It takes the same rule, the same grace and the same recovery.
+`sandbox.lost` ends what a meter counts, so in both cases the sandbox is
+read again under the controller's lock first, and a read that fails, or
+that finds it in any other phase, writes nothing.
+
+A process that is gone does not make its sandbox lost. A main process
+that ended with the server that ran it, which the native and the local
+driver meet, is reported `Failed` with reason `Lost`: the end is
+recorded as any other, the files stay, and a start runs the command
+again on them.
 
 Activity: the API's exec, attach, input, and file handlers call
 `Controller.Touch(id)`, which coalesces per sandbox and calls
@@ -427,7 +432,8 @@ store behind `Store` ([[010-state]]); the token's shape
 | A running command holds its sandbox active until it ends, in both exec forms and over the exec socket, and stamps nothing after | `TestARunningCommandHoldsItsSandboxActive`, `TestACommandOverTheExecSocketHoldsItsSandboxActive` | built |
 | A `Lost` sandbox with Postgres recovers with the same id, a new token, the old `jti` revoked, and its volumes' files; a managed workspace the driver lost is `Recreated`; a missing volume is `Failed VolumeMissing`; exhausted attempts are `Failed RecoveryExhausted` with the stated backoff | `TestRecoveryRecreates`, `TestRecoveryAdopts`, `TestRecoveryExhausts`, `TestRecoveryMintsAndRevokes`, `TestRecoveryFailsAVolumeMissing` | built for the id, name, labels, annotations and lifecycle, and for the exhausted attempts with their backoff ([[043-postgres-store]]), and for the new token with the previous `jti` revoked ([[045-workload-tokens]]); the workspace and the volumes wait for [[019-volumes]]; the remount of its volumes and `Failed VolumeMissing` on a volume gone, failed or lost by [[084-image-volumes]] as `TestRecoveryFailsAVolumeMissing` |
 | Without a durable store a lost sandbox is `Deleting` after the grace with reason `Lost` | `TestLostGraceReaps` | built ([[043-postgres-store]]) |
-| A sandbox its driver lists and reports `Lost` is recorded `Lost` once, and is deleted after the grace or recovered as one the driver does not hold; one that is no longer `Lost` when it is read again, or cannot be read, is left alone | `TestASandboxReportedLostIsReapedAfterTheGrace`, `TestASandboxReportedLostIsRecovered`, `TestALostSandboxTheDriverKeepsBacksOff`, `TestASandboxBrieflyReportedLostIsLeftAlone`, `TestAMainProcessLostWithItsServerIsRecovered` over the native driver | built |
+| A sandbox its driver lists and reports `Lost` is recorded `Lost` once, and is deleted after the grace or recovered as one the driver does not hold; one that is no longer `Lost` when it is read again, or cannot be read, is left alone | `TestASandboxReportedLostIsReapedAfterTheGrace`, `TestASandboxReportedLostIsRecovered`, `TestALostSandboxTheDriverKeepsBacksOff`, `TestASandboxBrieflyReportedLostIsLeftAlone` | built |
+| A main process that ended with the server that ran it leaves its sandbox `Failed` with reason `Lost`, recorded once as `sandbox.failed`, with a database and without one; no grace deletes it or makes it again, its files stay, and a start runs the command on them | `TestAMainProcessLostWithItsServerKeepsItsFiles` over the native driver, `TestAMainProcessACrashEndedStartsAgainOnItsFiles` | built |
 | Deleting a root deletes descendants deepest first with reason `Parent`, then the root; volumes are detached, `retain: false` volumes with no other attachment deleted, `retain: true` kept; the map is purged and the `jti` revoked | `TestCascade` | built ([[040-mesh-and-spawn]]) for the deepest-first order, the `Parent` reason on every descendant and the tree's removal; the map purge and the `jti` revocation are not asserted on the cascade path, and the volume rules are held on the single delete by `TestRetainAndDelete` ([[084-image-volumes]]) |
 | Each `Event` type has its phase effect; `relist` and a closed channel rebuild the environment's observed state and resume | `TestWatchEvents`, `TestWatchResumesAfterRelist` | not built |
 | `controller` imports nothing under `internal/` | `TestControllerImports` | not built |
