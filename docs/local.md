@@ -92,8 +92,9 @@ it. The native runtime does not reattach to processes after a crash of
 and a process that survived is yours to stop. A lost sandbox is deleted
 with its files once `CELLA_LOST_GRACE` has passed, ten minutes unless
 you set it, so copy what you need before then; with `CELLA_DB_URL` it is
-made again at once, with an empty workspace. An orderly shutdown stops
-and reaps every main process.
+made again at once, with an empty workspace, and its command runs again
+beside a process that survived. An orderly shutdown stops and reaps every
+main process.
 
 ## What the native runtime takes from a manifest
 
