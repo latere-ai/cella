@@ -133,13 +133,3 @@ spec:
           annotations:
             summary: "an environment is Offline"
             description: "No worker has reported for it, or its own runtime has not been ready, for longer than CELLA_ENVIRONMENT_OFFLINE. Nothing can be placed there. GET /v1/environments names it and the reason."
-        # An operation redelivered is a worker that took it and did not
-        # acknowledge it, so the same act is being run twice.
-        - alert: CelladOperationsRedelivered
-          expr: rate(cella_operations_redelivered_total[10m]) > 0
-          for: 10m
-          labels:
-            severity: warning
-          annotations:
-            summary: "operations are being redelivered to workers"
-            description: "A worker took an operation and did not acknowledge it. Check the worker's stream and its own logs."

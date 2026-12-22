@@ -183,7 +183,6 @@ func TestAlertsCoverTheTableRowsAnOperatorWatches(t *testing.T) {
 		"cella_sandbox_create_duration_seconds",
 		"cella_sandboxes",
 		"cella_environments",
-		"cella_operations_redelivered_total",
 	} {
 		if !strings.Contains(expressions.String(), name) {
 			t.Errorf("no alert reads %s, which design 017's alert table names", name)

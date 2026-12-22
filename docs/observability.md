@@ -192,7 +192,3 @@ move the thresholds against your own figures.
 | `CelladSlowCreates` | The ninety-fifth percentile create is above thirty seconds: capacity, image pulls, or a degraded backend. |
 | `CelladSandboxesLost` | The driver no longer has sandboxes the control plane still wants, and recovery is not bringing them back. |
 | `CelladEnvironmentOffline` | An environment has had no worker, or its own runtime has not been ready, for longer than `CELLA_ENVIRONMENT_OFFLINE`, so nothing can be placed in it. `GET /v1/environments` names it and the reason. |
-
-One further rule, `CelladOperationsRedelivered`, reads
-`cella_operations_redelivered_total`, which this release does not emit
-yet, so it does not fire.

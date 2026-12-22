@@ -143,7 +143,6 @@ const (
 const (
 	awaitAPI       = "008"
 	awaitScheduler = "020"
-	awaitWorkers   = "021"
 )
 
 // Table is design 017's metric table as this binary emits it. It is the
@@ -174,7 +173,6 @@ var Table = []Row{
 	{Name: "cella_gateway_snapshots_total", Kind: KindCounter, Owners: []string{"018"}},
 	{Name: "cella_environments", Kind: KindGauge, Labels: []string{"phase", "reason"}, Owners: []string{"021"}},
 	{Name: "cella_workers_connected", Kind: KindGauge, Labels: []string{"environment"}, Owners: []string{"021"}},
-	{Name: "cella_operations_redelivered_total", Kind: KindCounter, Owners: []string{"021"}, Await: awaitWorkers},
 	{Name: "cella_queue_depth", Kind: KindGauge, Labels: []string{"environment", "queue"}, Owners: []string{"020"}},
 	{Name: "cella_capacity", Kind: KindGauge, Labels: []string{"environment", "resource", "kind"}, Owners: []string{"020"}},
 	{Name: "cella_preemptions_total", Kind: KindCounter, Owners: []string{"020"}},

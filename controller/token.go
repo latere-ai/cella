@@ -97,9 +97,10 @@ func (c *Controller) revokeToken(ctx context.Context, state *v1.TokenState) erro
 //
 // The order is what keeps a sandbox from ever holding a revoked token. The
 // new one reaches the sandbox before the old one is ended, so the window in
-// which both verify is the projection, and the window in which neither does
-// is empty. A projection that fails revokes the token it just minted and
-// leaves the sandbox with the one it had.
+// which both verify is the projection. A driver that could not confirm it in
+// time answers all the same, and the sandbox then reads the new token a
+// moment after the old one ended. A projection that fails revokes the token
+// it just minted and leaves the sandbox with the one it had.
 func (c *Controller) rotateLocked(ctx context.Context, obj v1.Sandbox) error {
 	id := obj.Status.ID
 	previous := obj.Status.TokenState

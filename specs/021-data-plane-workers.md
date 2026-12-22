@@ -74,9 +74,8 @@ Open:
   so dial, the port proxy and the desktop do not reach a worker's
   sandboxes.
 - The `Lost` hold on an `Offline` environment's running sandboxes
-  ([[005-lifecycle-controller]]), the `CELLA_RUNTIME=none` default
-  environment, which is not a selectable runtime, and
-  `cella_operations_redelivered_total`.
+  ([[005-lifecycle-controller]]), and the `CELLA_RUNTIME=none` default
+  environment, which is not a selectable runtime.
 - `TestNoInboundToTheDataPlane` across the worker and kind tiers, and
   `TestConfigTableAgrees`.
 

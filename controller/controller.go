@@ -114,9 +114,8 @@ type Options struct {
 	// 006). It is optional: with none, no sandbox is given a token and no
 	// driver projects one.
 	Tokens Tokens
-	// Retention forgets what the store keeps only for a window: finished
-	// journal records and answered worker operations. The reaper's tick
-	// runs it; nil prunes nothing.
+	// Retention forgets what the store keeps only for a window, the finished
+	// journal records. The reaper's tick runs it; nil prunes nothing.
 	Retention Retention
 	// Metrics is design 017's recorder. It is optional: with none the
 	// controller counts nothing and behaves the same.
