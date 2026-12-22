@@ -6,6 +6,8 @@ refused before it is pushed.
 
 ## Unreleased
 
+## v0.28.0 - 2026-12-22
+
 ### Changed
 
 - **`remote.Queue`, `remote.HubOptions.Queue` and `remote.OperationIDPrefix`
