@@ -6,6 +6,8 @@ refused before it is pushed.
 
 ## Unreleased
 
+## v0.27.0 - 2026-12-22
+
 ### Changed
 
 - **`display.StopScript` and `remote.Streaming` are removed.** Nothing in
