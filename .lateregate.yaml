@@ -401,7 +401,6 @@ enums:
       - manifest/v1.SandboxPhase
       - manifest/v1.VolumePhase
       - manifest/v1.EnvironmentPhase
-      - internal/store.OperationState
       - internal/store.DeliveryState
       - internal/store.KeyState
       - internal/store.RowState

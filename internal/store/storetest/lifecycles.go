@@ -30,7 +30,6 @@ func Lifecycles(t *testing.T, open Opener) {
 	t.Run("Sandbox", func(t *testing.T) { objectLifecycle(t, open, sandboxes{}) })
 	t.Run("Volume", func(t *testing.T) { objectLifecycle(t, open, volumes{}) })
 	t.Run("Environment", func(t *testing.T) { objectLifecycle(t, open, environments{}) })
-	t.Run("Operation", func(t *testing.T) { operationLifecycle(t, open) })
 	t.Run("Delivery", func(t *testing.T) { deliveryLifecycle(t, open) })
 	t.Run("Key", func(t *testing.T) { keyLifecycle(t, open) })
 	t.Run("Row", func(t *testing.T) { rowLifecycle(t, open) })
@@ -252,87 +251,6 @@ func (environments) phase(t *testing.T, s store.Store, id string) v1.Environment
 }
 
 var nonce atomic.Int64
-
-func operationLifecycle(t *testing.T, open Opener) {
-	s := opened(t, open, Key)
-	ctx := context.Background()
-	d := statemachinetest.Driver[store.OperationState]{
-		Enter: func(t *testing.T, state store.OperationState) string {
-			// Each operation has an environment of its own, so a claim of
-			// that environment takes that operation alone.
-			id := fmt.Sprintf("op_%d", nonce.Add(1))
-			within(ctx, t, s, func(tx store.Tx) error {
-				return tx.Operations().Enqueue(ctx, store.Operation{ID: id, Environment: id, Type: "Exec"})
-			})
-			for _, step := range path(store.OperationTable, state)[1:] {
-				if err := moveOperation(ctx, s, id, step); err != nil {
-					t.Fatalf("entering %s: %v", state, err)
-				}
-			}
-			return id
-		},
-		Move: func(id string, to store.OperationState) error { return moveOperation(ctx, s, id, to) },
-		State: func(t *testing.T, id string) store.OperationState {
-			var op store.Operation
-			within(ctx, t, s, func(tx store.Tx) error {
-				var err error
-				op, err = tx.Operations().Get(ctx, id)
-				return err
-			})
-			return op.State
-		},
-	}
-	statemachinetest.Exhaustive(t, store.OperationTable, d)
-	statemachinetest.Race(t, store.OperationTable, d)
-}
-
-// moveOperation is the writer of operations.state that takes an operation to
-// a state: a claim by a worker that is heartbeating, or the result that ends
-// it. A writer that answers nil and left the operation as it was is refused:
-// a claim that took nothing, and a result that is not the one stored.
-func moveOperation(ctx context.Context, s store.Store, id string, to store.OperationState) error {
-	switch to {
-	case store.OperationClaimed:
-		worker := fmt.Sprintf("worker_%d", nonce.Add(1))
-		var claimed []store.Operation
-		err := s.Tx(ctx, func(tx store.Tx) error {
-			if err := tx.Operations().Register(ctx, store.Worker{Environment: id, Worker: worker}); err != nil {
-				return err
-			}
-			var err error
-			claimed, err = tx.Operations().Claim(ctx, id, worker, 1, time.Now().Add(-time.Hour))
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		if len(claimed) == 0 {
-			return fmt.Errorf("claiming %s took nothing: %w", id, statemachine.ErrIllegalTransition)
-		}
-		return nil
-	case store.OperationDone:
-		result := fmt.Sprintf("%d", nonce.Add(1))
-		var op store.Operation
-		err := s.Tx(ctx, func(tx store.Tx) error {
-			if err := tx.Operations().Acknowledge(ctx, id, []byte(result)); err != nil {
-				return err
-			}
-			var err error
-			op, err = tx.Operations().Get(ctx, id)
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		if string(op.Result) != result {
-			return fmt.Errorf("acknowledging %s kept the result it had: %w", id, statemachine.ErrIllegalTransition)
-		}
-		return nil
-	case store.OperationQueued:
-		// Nothing writes a queued operation but Enqueue, which creates it.
-	}
-	return fmt.Errorf("no writer takes an operation to %s: %w", to, statemachine.ErrIllegalTransition)
-}
 
 func deliveryLifecycle(t *testing.T, open Opener) {
 	s := opened(t, open, Key)

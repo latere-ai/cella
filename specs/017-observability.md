@@ -64,8 +64,9 @@ Open:
 
 - Three rows declared and registered by nothing:
   `cella_rate_limited_total`, since there is no limiter ([[008-api]]);
-  `cella_operations_redelivered_total`, since the store redelivers a
-  lapsed claim and nothing counts it ([[021-data-plane-workers]]); and
+  `cella_operations_redelivered_total`, since an operation whose
+  connection ended fails and is never sent again
+  ([[021-data-plane-workers]]); and
   `cella_set_replicas`, since there is no `SandboxSet`
   ([[020-scheduling-and-sets]]).
 - The worker role starts no OTLP export, and no `operation` frame

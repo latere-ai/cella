@@ -91,7 +91,7 @@ configuration table and this page already carry.
 
 | Criterion | Test that proves it | State |
 |---|---|---|
-| A prune forgets the finished records and the answered operations older than the window, keeps an undelivered record and a queued operation of any age, and reports the count | `TestRetentionPrunesWhatIsDone`, `TestRetentionReportsAFailedPrune` | built |
+| A prune forgets the finished records older than the window, keeps an undelivered record of any age, and reports the count | `TestRetentionPrunesWhatIsDone`, `TestRetentionReportsAFailedPrune` | built |
 | The reaper prunes once a tick under its lease, and a prune that fails is reported with the tick and stops nothing else | `TestReapPrunesTheJournal`, `TestReapReportsAFailedPrune` | built |
 | The memory journal keeps the newest records of an object up to the cap, keeps counting the sequence past a dropped one, and bounds nothing at zero | `TestTheMemoryJournalKeepsARing` | built |
 | `CELLA_JOURNAL_RETENTION` and `CELLA_JOURNAL_CAP` are read with their defaults and refused outside their bounds | `TestLoadJournalBounds` | built |
@@ -120,7 +120,7 @@ feed that reads its newest three in sequence.
 | Spec | What it said | What was built | Why |
 |---|---|---|---|
 | [[010-state]] | retention applies to the Postgres journal | it applies to the store the journal lives in, memory included | the memory adapter's `Prune` is the same contract, and a long-lived process without a database otherwise holds every finished record until the ring evicts it |
-| [[010-state]] | a retention for the journal | the same window prunes answered worker operations | [[021-data-plane-workers]] names no window of its own, and an answered operation is read by nothing once its result was taken |
+| [[010-state]] | a retention for the journal | the same window prunes answered worker operations | [[021-data-plane-workers]] names no window of its own, and an answered operation is read by nothing once its result was taken. The operations left the store since ([[010-state]]), so the prune is the journal's alone |
 
 ### What this leaves open
 

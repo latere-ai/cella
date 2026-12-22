@@ -25,7 +25,6 @@ func TestFormalModels(t *testing.T) {
 		controller.SandboxLifecycle.Graph(),
 		controller.VolumeLifecycle.Graph(),
 		controller.EnvironmentLifecycle.Graph(),
-		store.OperationTable.Graph(),
 		store.DeliveryTable.Graph(),
 		store.KeyTable.Graph(),
 		store.RowTable.Graph(),

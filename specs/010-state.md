@@ -1,5 +1,5 @@
 ---
-title: "State: desired and observed, the store contract, transactions, secret values, the journal, queues and operations, optional Postgres"
+title: "State: desired and observed, the store contract, transactions, secret values, the journal, the queue, optional Postgres"
 status: in-progress
 track: core
 depends_on:
@@ -24,12 +24,12 @@ plane's and lives in the store. Observed state is what the data plane
 reports about a sandbox: phase, timestamps, the shape granted, the
 labels the driver stamped. It is the driver's and the store keeps no
 copy of it. Beside desired state the store keeps secret values
-encrypted, the revocation list for tokens, the spawn ledger, the event
-journal, and the worker operation queue. Everything lives in memory by
+encrypted, the revocation list for tokens, the spawn ledger, and the
+event journal. Everything lives in memory by
 default and in Postgres when `CELLA_DB_URL` is set. A durable store is
 what lets a sandbox the data plane lost be recreated rather than
 forgotten, and what lets several control plane replicas share one set
-of desired sandboxes, one queue of them and one set of workers; an
+of desired sandboxes and one queue of them; an
 in-memory store is what lets one binary run on a laptop with nothing
 beside it.
 
@@ -39,7 +39,7 @@ are satisfied by an adapter in `internal/serve` over this store.
 
 ## Current state
 
-[[043-postgres-store]] builds `internal/store`, both adapters, and one suite over them: desired state with a version, the journal's append and read, the leases, and the secret value envelope. The seams it leaves are the revocations, the queue and the operations: their tables are in the schema and their interfaces are declared, with no accessor on `Tx` until a caller exists. [[026-direct-control-plane]]'s locked file snapshot stays for a single process with `CELLA_DATA_DIR` and no database.
+[[043-postgres-store]] builds `internal/store`, both adapters, and one suite over them: desired state with a version, the journal's append and read, the leases, and the secret value envelope. The seams it leaves are the revocations and the queue: their tables are in the schema and their interfaces are declared, with no accessor on `Tx` until a caller exists. [[026-direct-control-plane]]'s locked file snapshot stays for a single process with `CELLA_DATA_DIR` and no database.
 
 Design provenance: The hosted platform kept all product state in Postgres and
 read runtime truth from labels; the split into desired and observed is
@@ -118,14 +118,6 @@ type Journal interface {
 	Prune(ctx context.Context, before time.Time) (n int, err error)
 }
 
-type Operations interface { // the worker operation queue (021)
-	Enqueue(ctx context.Context, op Operation) error
-	Claim(ctx context.Context, environment, worker string, n int) ([]Operation, error) // unclaimed or claimed by a worker whose lease lapsed
-	Acknowledge(ctx context.Context, opID string, result []byte) error
-	Heartbeat(ctx context.Context, environment, worker string, at time.Time) error
-	Workers(ctx context.Context, environment string) ([]Worker, error) // with their last heartbeat
-}
-
 type Records interface { // egress connection records (018); never the journal
 	Append(ctx context.Context, sandboxID string, r Record) error
 	BySandbox(ctx context.Context, sandboxID string, page Page) ([]Record, string, error) // newest first
@@ -143,8 +135,8 @@ type Leases interface {
 `Filter` here is the store's, distinct from `runtime.Filter`: `Owner`,
 `Phase`, `Environment`, `Root`, `Parent`, `Labels map[string]string`,
 `IDs`. `Page` is `Limit` and `Cursor`; a list returns the next
-cursor or empty. `Event`, `Operation`, and `Worker` carry
-the fields their tables below name.
+cursor or empty. `Event` carries
+the fields its table below names.
 
 ### Desired state and status
 
@@ -298,17 +290,13 @@ stopped sandbox's storage stays on the substrate
 
 ### Operations and workers
 
-`operations` rows are `id` (`op_`), `environment`, `sandbox_id`,
-`type`, `payload`, `state` (`queued`, `claimed`, `acked`),
-`claimed_by`, `claimed_at`, `attempts`, `result`. `Claim` hands a
-worker unclaimed operations and ones whose claimer's heartbeat is
-older than the worker lease, so a dropped connection redelivers to
-whichever worker and replica is live ([[021-data-plane-workers]]).
-`workers` rows are `environment`, `worker`, `replica`,
-`last_heartbeat`; the environment's phase is computed from them and
-written to its status by the replica holding the `environments`
-lease. A worker's stream is one replica's; its claims and results are
-every replica's.
+An operation sent to a worker and a worker's registration are held in
+the memory of the replica that holds every worker's stream, the writer,
+and end with it ([[021-data-plane-workers]]). The store keeps neither.
+Migration 1 created an `operations` and a `workers` table for a
+redelivery the control plane never used; nothing reads or writes them.
+They stay in the schema until no replica that names them in a statement
+can run beside this one, and a later migration drops them.
 
 ### Memory
 
@@ -343,7 +331,7 @@ deleted_at is null`; `objects (kind, owner, phase)` for lists and the
 count; `objects (kind, environment)`; `objects (kind, root)`; a GIN
 index on `objects.labels` for `?label=`;
 `events (object_id, seq)` and `events (next_attempt_at) where acked_at
-is null`; `revocations (exp)`; `environment_keys (environment, jti)` and `environment_keys (expires_at)`; `egress_records (sandbox_id, at desc)`; `operations (environment, state, created_at)`;
+is null`; `revocations (exp)`; `environment_keys (environment, jti)` and `environment_keys (expires_at)`; `egress_records (sandbox_id, at desc)`; `operations (environment, state, created_at)`, which nothing queries;
 `workers (environment, last_heartbeat)`.
 
 ### Leases
@@ -371,8 +359,7 @@ holds.
 
 Backups and restores of the Postgres tables
 ([[014-release-and-installation]]); the queue's ordering rule
-([[020-scheduling-and-sets]], built by [[057-scheduling-queue]]); the worker protocol over the operations
-table ([[021-data-plane-workers]]); the `v1.Object` interface
+([[020-scheduling-and-sets]], built by [[057-scheduling-queue]]); the worker protocol ([[021-data-plane-workers]]); the `v1.Object` interface
 ([[003-manifest-contract]]).
 
 ## Acceptance criteria
@@ -388,7 +375,6 @@ table ([[021-data-plane-workers]]); the `v1.Object` interface
 | `Debit` at one remaining unit under contention yields one success; `Credit` restores it | the `Ledger` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built ([[040-mesh-and-spawn]]), with the budget carried by the debit rather than held in the row: `Debit(parentID, budget)`, `Credit`, `Used` and `Forget`, and the count under eight racing debits |
 | `Pending` returns one event per object, oldest first, and holds later events behind a deferred one; `Drop` after the retry window; `ByObject` pages newest first; `Prune` respects retention | the `Journal` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | `Append`, `ByObject` and `Prune` built ([[043-postgres-store]]); `Prune` runs on the reaper's tick over `CELLA_JOURNAL_RETENTION`, `TestRetentionPrunesWhatIsDone` and `TestReapPrunesTheJournal`, and the memory journal keeps a ring of `CELLA_JOURNAL_CAP` per object, `TestTheMemoryJournalKeepsARing` ([[062-journal-retention]]); `Prune` keeps each object's newest row so its `seq` counts on, the `Sequence` case, and `After` and `Watch` serve the following feed, the `Follow` case and `TestBroadcastDropsASlowSubscriber` ([[066-events-follow]]); delivery waits for [[009-events]] |
 | The queue orders by priority, fair share, arrival; capacity in use equals the sum over the named phases after a restart; no table holds the queue | `TestSchedulerHonorsQueueOrder`, `TestCapacitySurvivesARestart`, `TestTheQueueTableIsGone` | built ([[057-scheduling-queue]]), with the order read by the controller from the `Queued` rows rather than by a `Dequeue` over a table of its own |
-| `Claim` redelivers an operation whose claimer's heartbeat lapsed, exactly once to a live worker | `TestOperationsRedeliver` | not built |
 | A schema ahead of the binary and a dirty migration each refuse to start naming the version | `TestSchemaGuards` | built ([[043-postgres-store]]) |
 | Every list and count query in the index list uses its index | `TestQueriesUseIndexes` with `EXPLAIN` | not built |
 | Two holders contend for one lease; one holds; the other acquires after the TTL lapses | the `Leases` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built, with renewal at a third of the term and a release on Close ([[043-postgres-store]]) |

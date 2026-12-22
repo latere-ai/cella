@@ -20,30 +20,6 @@ var ErrIllegalTransition = statemachine.ErrIllegalTransition
 // memory adapter, and formal/ renders the tables into the Lean and TLA+
 // models the lean and tla gates check.
 
-// OperationState is the state of a worker operation, as operations.state
-// holds it.
-type OperationState string
-
-// The states one operation passes through. A queued row waits for a worker, a
-// claimed row is one worker's until its heartbeat lapses, and a done row
-// carries the result and is kept until the sweep forgets it.
-const (
-	OperationQueued  OperationState = "queued"
-	OperationClaimed OperationState = "claimed"
-	OperationDone    OperationState = "done"
-)
-
-// OperationTable is the lifecycle of a worker operation, held in
-// operations.state. Enqueue writes the first state; Claim takes queued rows,
-// and takes claimed rows too where their worker stopped heartbeating, which
-// leaves the state as it is and changes the holder (the claim protocol, not a
-// step); Acknowledge ends a queued or claimed row with its result.
-var OperationTable = statemachine.Must(statemachine.New("Operation", []OperationState{OperationQueued}, map[OperationState][]OperationState{
-	OperationQueued:  {OperationClaimed, OperationDone},
-	OperationClaimed: {OperationDone},
-	OperationDone:    nil,
-}))
-
 // DeliveryState is where an event of the journal is in its delivery. It is
 // derived from two timestamps: pending while neither acked_at nor dropped_at
 // is set, delivered once the sink took it, dropped once delivery gave it up.
@@ -117,9 +93,6 @@ func sources[S ~string](t *statemachine.Table[S], to S) []string {
 
 // The sources of each table, exported because the adapters are other packages
 // and bind the same condition.
-
-// OperationSources is the states from which an operation takes a step to to.
-func OperationSources(to OperationState) []string { return sources(OperationTable, to) }
 
 // DeliverySources is the states from which a journal event takes a step to to.
 func DeliverySources(to DeliveryState) []string { return sources(DeliveryTable, to) }

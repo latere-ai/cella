@@ -56,7 +56,7 @@ every spec in its `depends_on` is at `testing` or later, not `complete`.
 | [007](007-admission.md) | Admission: AdmitFunc, defaults and ceilings, the admission webhook, the count ceiling | small | in-progress | 003, 006 |
 | [008](008-api.md) | API: the /v1 kinds, addressing and concurrency, streams, the error table, OpenAPI | large | in-progress | 003, 005, 006, 007, 010 |
 | [009](009-events.md) | Events: one signed record per mutation and operation, typed, ordered per object, to the operator's sink | small | in-progress | 005, 006, 010 |
-| [010](010-state.md) | State: desired and observed, the store contract, transactions, secret values, the journal, queues and operations, optional Postgres | large | in-progress | 003, 004, 005 |
+| [010](010-state.md) | State: desired and observed, the store contract, transactions, secret values, the journal, the queue, optional Postgres | large | in-progress | 003, 004, 005 |
 | [011](011-agent-client.md) | Agent client: the cella command, its client package, exit codes, output, the skill | medium | in-progress | 002, 003, 006, 008, 018, 019, 020, 021, 023 |
 | [012](012-test-stubs-and-tiers.md) | Test stubs and tiers: the stubs, the bootstrap of make run, the driver tiers, the kind overlay, CI jobs | medium | in-progress | 002, 004, 006, 007, 009, 010, 018, 021 |
 | [013](013-security-and-threat-model.md) | Security and threat model: assets, adversaries, every control with its test, what is out of scope | medium | in-progress | 001, 003, 004, 006, 007, 008, 009, 010, 011, 018, 019, 021, 022, 023 |

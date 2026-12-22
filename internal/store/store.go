@@ -81,7 +81,6 @@ type Tx interface {
 	Revocations() Revocations
 	Keys() Keys
 	Ledger() Ledger
-	Operations() Operations
 }
 
 // Ledger is the spawn budget of design 022: one row per sandbox holding how
@@ -373,65 +372,4 @@ type Keys interface {
 	Get(ctx context.Context, jti string) (Key, bool, error)
 	// Forget drops the rows whose key has expired and reports how many went.
 	Forget(ctx context.Context, before time.Time) (int, error)
-}
-
-// Operation is one unit of work for a data plane worker: one driver call, the
-// worker that holds it, and the answer that ends it.
-type Operation struct {
-	ID          string
-	Environment string
-	SandboxID   string
-	Type        string
-	Payload     []byte
-	State       OperationState
-	ClaimedBy   string
-	ClaimedAt   time.Time
-	Attempts    int
-	Result      []byte
-	CreatedAt   time.Time
-}
-
-// Worker is one registration of a data plane worker and its last heartbeat.
-type Worker struct {
-	Environment   string
-	Worker        string
-	Replica       string
-	LastHeartbeat time.Time
-}
-
-// Operations is the operation queue a worker claims from and the
-// registrations an environment's phase is computed from (design 021). The
-// stream carries the frames; this table is the arbiter of who holds what, so
-// a dropped connection redelivers to whichever worker and replica is live.
-type Operations interface {
-	// Enqueue writes one operation for an environment. An id already in the
-	// table is ErrVersionConflict.
-	Enqueue(ctx context.Context, op Operation) error
-	// Claim takes at most n operations for one worker: rows nobody holds,
-	// and rows held by a worker whose last heartbeat is before lapsed. The
-	// claimed rows are returned with their attempt count advanced.
-	Claim(ctx context.Context, environment, worker string, n int, lapsed time.Time) ([]Operation, error)
-	// Acknowledge ends one operation with its result. An operation already
-	// done keeps the result it had, so a redelivery that raced a result
-	// cannot overwrite the answer the caller was given.
-	Acknowledge(ctx context.Context, opID string, result []byte) error
-	// Get reads one operation, done or not.
-	Get(ctx context.Context, opID string) (Operation, error)
-	// Register records one worker's registration, replacing any row it held
-	// before, and stamps its heartbeat.
-	Register(ctx context.Context, w Worker) error
-	// Heartbeat stamps a registered worker. A worker with no row is
-	// ErrNotFound, which is how a worker learns the control plane forgot it
-	// and registers again.
-	Heartbeat(ctx context.Context, environment, worker string, at time.Time) error
-	// Workers is every registration of one environment with its last
-	// heartbeat, ordered by worker id.
-	Workers(ctx context.Context, environment string) ([]Worker, error)
-	// Forget drops one worker's registration, which is what a clean
-	// disconnect writes so the environment's phase moves at once rather
-	// than at the end of the lease.
-	Forget(ctx context.Context, environment, worker string) error
-	// Prune drops done operations created before an instant and reports how
-	// many went.
-	Prune(ctx context.Context, before time.Time) (int, error)
 }

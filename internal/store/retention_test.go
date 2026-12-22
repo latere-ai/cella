@@ -13,9 +13,9 @@ import (
 	"latere.ai/x/cella/internal/store/memory"
 )
 
-// TestRetentionPrunesWhatIsDone: one prune forgets the finished records and
-// the answered operations older than the window, and keeps a record still
-// waiting for the sink and an operation not yet answered whatever their age.
+// TestRetentionPrunesWhatIsDone: one prune forgets the finished records older
+// than the window, and keeps a record still waiting for the sink whatever its
+// age.
 func TestRetentionPrunesWhatIsDone(t *testing.T) {
 	s, err := memory.Open(memory.Options{})
 	if err != nil {
@@ -35,20 +35,6 @@ func TestRetentionPrunesWhatIsDone(t *testing.T) {
 				return err
 			}
 		}
-		for _, op := range []store.Operation{
-			{ID: "op_done", Environment: "env_a", Type: "Exec", CreatedAt: old},
-			{ID: "op_waiting", Environment: "env_a", Type: "Exec", CreatedAt: old},
-			{ID: "op_fresh", Environment: "env_a", Type: "Exec", CreatedAt: recent},
-		} {
-			if err := tx.Operations().Enqueue(t.Context(), op); err != nil {
-				return err
-			}
-		}
-		for _, id := range []string{"op_done", "op_fresh"} {
-			if err := tx.Operations().Acknowledge(t.Context(), id, nil); err != nil {
-				return err
-			}
-		}
 		return nil
 	})
 	if err != nil {
@@ -58,8 +44,8 @@ func TestRetentionPrunesWhatIsDone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pruned != 3 {
-		t.Fatalf("the prune forgot %d rows, want the acknowledged record, the dropped one and the answered operation", pruned)
+	if pruned != 2 {
+		t.Fatalf("the prune forgot %d rows, want the acknowledged record and the dropped one", pruned)
 	}
 	err = s.Tx(t.Context(), func(tx store.Tx) error {
 		left, _, err := tx.Journal().ByObject(t.Context(), "sbx_a", store.Page{})
