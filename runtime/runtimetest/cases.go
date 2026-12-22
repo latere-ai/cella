@@ -438,6 +438,17 @@ func tarOutAndIn(t tb, open func() runtime.Driver, opts Options) {
 	_, ok := readArchive(t, &out)["tree/hello.txt"]
 	expect(t, ok, "whole-workspace export omits tree/hello.txt")
 
+	// An entry that carries no mode takes the contract's default, so a folder
+	// takes the files that follow it and the sandbox reads both.
+	importFiles(t, d, b, runtime.DefaultWorkdir, entry{name: "bare/", typ: tar.TypeDir}, entry{name: "bare/file", body: "no mode"})
+	read = script(t, d, opts, b, "cat bare/file")
+	expect(t, read == "no mode", "a file imported without a mode reads %q", read)
+	out.Reset()
+	must(t, d.ExportTar(ctx, b, []string{runtime.DefaultWorkdir + "/bare"}, &out), "ExportTar of what came without a mode")
+	bare := readArchive(t, &out)
+	expect(t, bare["bare"].mode&0o777 == int64(runtime.DefaultDirMode), "a folder imported without a mode has %o", bare["bare"].mode)
+	expect(t, bare["bare/file"].mode&0o777 == int64(runtime.DefaultFileMode), "a file imported without a mode has %o", bare["bare/file"].mode)
+
 	for _, bad := range []entry{{name: "../escape", body: "x"}, {name: "/abs", body: "x"}, {name: "link", typ: tar.TypeSymlink, link: "../../escape"}, {name: "hard", typ: tar.TypeLink, link: "tree/hello.txt"}} {
 		err := d.ImportTar(ctx, a, runtime.DefaultWorkdir, bytes.NewReader(archive(t, bad)))
 		wantErr(t, err, runtime.ErrInvalid, "ImportTar entry "+bad.name)

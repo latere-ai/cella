@@ -78,7 +78,8 @@ func (d *Driver) ImportTar(ctx context.Context, id, dest string, src io.Reader) 
 
 // reframeImport copies the caller's archive entry by entry, refusing anything
 // but a regular file or a directory and anything whose name leaves the
-// destination.
+// destination. An entry that carries no mode takes the contract's default,
+// since the engine would extract a folder or a file nothing can open.
 func reframeImport(ctx context.Context, src io.Reader, dst io.Writer) error {
 	tr := tar.NewReader(src)
 	tw := tar.NewWriter(dst)
@@ -100,6 +101,9 @@ func reframeImport(ctx context.Context, src io.Reader, dst io.Writer) error {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
+			if h.Mode&0o777 == 0 {
+				h.Mode = int64(driver.DefaultDirMode)
+			}
 			if err := tw.WriteHeader(&tar.Header{Name: name + "/", Mode: h.Mode, Typeflag: tar.TypeDir, ModTime: h.ModTime}); err != nil {
 				return err
 			}
@@ -108,6 +112,9 @@ func reframeImport(ctx context.Context, src io.Reader, dst io.Writer) error {
 				return fmt.Errorf("%w: archive size", driver.ErrInvalid)
 			}
 			total += h.Size
+			if h.Mode&0o777 == 0 {
+				h.Mode = int64(driver.DefaultFileMode)
+			}
 			if err := tw.WriteHeader(&tar.Header{Name: name, Mode: h.Mode, Size: h.Size, Typeflag: tar.TypeReg, ModTime: h.ModTime}); err != nil {
 				return err
 			}

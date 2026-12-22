@@ -459,7 +459,7 @@ func (d *Driver) ImportTar(ctx context.Context, id, dest string, src io.Reader) 
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err = root.MkdirAll(name, 0o755); err != nil {
+			if err = root.MkdirAll(name, driver.DefaultDirMode); err != nil {
 				return fileError(err)
 			}
 		case tar.TypeReg:
@@ -487,6 +487,9 @@ func importFile(ctx context.Context, root *os.Root, name string, mode os.FileMod
 	}
 	defer func() { _ = root.Remove(temp) }()
 	_, err = io.Copy(f, hostfile.Reader(ctx, src))
+	if mode == 0 {
+		mode = driver.DefaultFileMode
+	}
 	if err == nil {
 		err = f.Chmod(mode)
 	}

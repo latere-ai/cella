@@ -5,6 +5,7 @@ package k8s
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -376,7 +377,8 @@ func normalize(name string) string {
 
 // sanitize copies an archive entry by entry, refusing everything the
 // destination must not receive, and is what makes an untrusted archive safe to
-// hand to tar inside the container.
+// hand to tar inside the container. An entry that carries no mode takes the
+// contract's default, since tar would make a folder nothing can be put in.
 func sanitize(src io.Reader, dst io.Writer) error {
 	tr := tar.NewReader(src)
 	tw := tar.NewWriter(dst)
@@ -397,7 +399,9 @@ func sanitize(src io.Reader, dst io.Writer) error {
 		switch header.Typeflag {
 		case tar.TypeDir:
 			out.Name = name + "/"
+			out.Mode = cmp.Or(out.Mode, int64(driver.DefaultDirMode))
 		case tar.TypeReg:
+			out.Mode = cmp.Or(out.Mode, int64(driver.DefaultFileMode))
 			if header.Size < 0 || header.Size > MaxArchiveBytes-total {
 				return fmt.Errorf("%w: archive size", driver.ErrInvalid)
 			}

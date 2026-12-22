@@ -15,8 +15,12 @@ import (
 // write named keeps the content it had.
 var ErrTooLarge = errors.New("the body is larger than the write allows")
 
-// DefaultFileMode is the mode a write takes when the request names none.
-const DefaultFileMode fs.FileMode = 0o644
+// The modes an entry takes when nothing names one: a write whose request
+// names none, and a file or a directory whose archive entry carries none.
+const (
+	DefaultFileMode fs.FileMode = 0o644
+	DefaultDirMode  fs.FileMode = 0o755
+)
 
 // FileInfo is one entry of a sandbox's workspace. Name is the base name
 // exactly as the filesystem holds it, which may contain any byte but NUL and

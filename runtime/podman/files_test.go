@@ -32,15 +32,11 @@ func archive(t *testing.T, entries ...entry) []byte {
 		if typ == 0 {
 			typ = tar.TypeReg
 		}
-		mode := e.mode
-		if mode == 0 {
-			mode = 0o644
-		}
 		size := int64(len(e.body))
 		if typ != tar.TypeReg {
 			size = 0
 		}
-		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: mode, Size: size, Typeflag: typ, Linkname: e.link}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: e.mode, Size: size, Typeflag: typ, Linkname: e.link}); err != nil {
 			t.Fatal(err)
 		}
 		if size > 0 {
@@ -131,6 +127,26 @@ func TestTarRoundTrip(t *testing.T) {
 	}
 	if _, ok := joined["tree/bin/run.sh"]; !ok {
 		t.Fatalf("the joined export = %v", slices.Sorted(maps.Keys(joined)))
+	}
+}
+
+// TestImportGivesAnEntryWithoutAModeTheDefault: the engine extracts an entry
+// under the mode it is told, and under none nothing in the sandbox opens it.
+func TestImportGivesAnEntryWithoutAModeTheDefault(t *testing.T) {
+	f := newFake(t)
+	d := f.driver(t)
+	create(t, d, driver.CreateSpec{ID: "sbx_a"})
+	if err := d.ImportTar(t.Context(), "sbx_a", driver.DefaultWorkdir, bytes.NewReader(archive(t,
+		entry{name: "bare/", typ: tar.TypeDir}, entry{name: "bare/file", body: "no mode"}))); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := d.ExportTar(t.Context(), "sbx_a", []string{driver.DefaultWorkdir + "/bare"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := readArchive(t, &out)
+	if folder, file := got["bare"].mode, got["bare/file"].mode; folder != 0o755 || file != 0o644 {
+		t.Errorf("entries without a mode were extracted as %o and %o", folder, file)
 	}
 }
 

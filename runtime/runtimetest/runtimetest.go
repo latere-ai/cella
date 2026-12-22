@@ -272,15 +272,11 @@ func archive(t tb, entries ...entry) []byte {
 		if typ == 0 {
 			typ = tar.TypeReg
 		}
-		mode := e.mode
-		if mode == 0 {
-			mode = 0o644
-		}
 		size := int64(len(e.body))
 		if typ != tar.TypeReg {
 			size = 0
 		}
-		must(t, tw.WriteHeader(&tar.Header{Name: e.name, Mode: mode, Size: size, Typeflag: typ, Linkname: e.link}), "tar header")
+		must(t, tw.WriteHeader(&tar.Header{Name: e.name, Mode: e.mode, Size: size, Typeflag: typ, Linkname: e.link}), "tar header")
 		if size > 0 {
 			_, err := tw.Write([]byte(e.body))
 			must(t, err, "tar body")

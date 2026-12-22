@@ -40,10 +40,6 @@ func archive(t *testing.T, entries ...entry) []byte {
 		if typ == 0 {
 			typ = tar.TypeReg
 		}
-		mode := e.mode
-		if mode == 0 {
-			mode = 0o644
-		}
 		size := int64(len(e.body))
 		if e.size != 0 {
 			size = e.size
@@ -51,7 +47,7 @@ func archive(t *testing.T, entries ...entry) []byte {
 		if typ != tar.TypeReg {
 			size = 0
 		}
-		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: mode, Size: size, Typeflag: typ, Linkname: e.link}); err != nil {
+		if err := tw.WriteHeader(&tar.Header{Name: e.name, Mode: e.mode, Size: size, Typeflag: typ, Linkname: e.link}); err != nil {
 			t.Fatal(err)
 		}
 		if len(e.body) > 0 {
@@ -170,12 +166,19 @@ func TestImportSanitizesAndPipes(t *testing.T) {
 	body := archive(t,
 		entry{name: "tree/", typ: tar.TypeDir, mode: 0o755},
 		entry{name: "tree/hello.txt", body: "hello", mode: 0o640},
+		entry{name: "bare/", typ: tar.TypeDir},
+		entry{name: "bare/file", body: "no mode"},
 	)
 	if err := h.ImportTar(t.Context(), id, driver.DefaultWorkdir+"/sub", bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
-	if len(arrived) != 2 || arrived["tree/hello.txt"].body != "hello" {
+	if len(arrived) != 4 || arrived["tree/hello.txt"].body != "hello" {
 		t.Fatalf("what reached the container: %+v", arrived)
+	}
+	// tar gives an entry the mode it is told, and in a folder of none it can
+	// put nothing.
+	if folder, file := arrived["bare/"].mode, arrived["bare/file"].mode; folder != 0o755 || file != 0o644 {
+		t.Fatalf("entries without a mode reached the container as %o and %o", folder, file)
 	}
 	if got := arrived["tree/hello.txt"].mode & 0o777; got != 0o640 {
 		t.Fatalf("mode %o", got)

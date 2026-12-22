@@ -107,7 +107,8 @@ passed kind TestClusterWorkerNoInbound
 # because the suite's cleanup deletes every sandbox in the namespace it
 # drove. The dial and port cases reach into a sandbox's ports; the token
 # cases read a token the kubelet writes into a container that runs already,
-# at a rotation and at an adoption from the pool; the home case
+# at a rotation and at an adoption from the pool; the archive case has the
+# image's own tar extract entries with a mode and without one; the home case
 # proves the image's home made writable on a real kubelet (the fill, the
 # claim's ownership under the non-root user, and a restart); the confined
 # case reads the Pod baseline back from inside the running container (id,
@@ -116,7 +117,7 @@ passed kind TestClusterWorkerNoInbound
   export CELLA_TEST_KUBECONFIG="$KUBECONFIG"
   export CELLA_TEST_NAMESPACE=cella-driver
   export CELLA_TEST_IMAGE=docker.io/library/alpine:3.22
-  go test -count=1 -v -timeout 15m -run '^TestClusterConformance$/^(DialReachesAPort|PortsReportListening|TokenProjection|AdoptRewritesTheRecord)$' ./runtime/k8s 2>&1 | tee "$logs/driver-kind.txt"
+  go test -count=1 -v -timeout 15m -run '^TestClusterConformance$/^(DialReachesAPort|PortsReportListening|TokenProjection|AdoptRewritesTheRecord|TarOutAndIn)$' ./runtime/k8s 2>&1 | tee "$logs/driver-kind.txt"
   go test -count=1 -v -timeout 10m -run '^TestClusterTheImagesHomeIsWritable$' ./runtime/k8s 2>&1 | tee "$logs/driver-home.txt"
   go test -count=1 -v -timeout 10m -run '^TestClusterPodIsConfined$' ./runtime/k8s 2>&1 | tee "$logs/driver-confined.txt"
 )
@@ -124,6 +125,7 @@ passed driver-kind TestClusterConformance/DialReachesAPort
 passed driver-kind TestClusterConformance/PortsReportListening
 passed driver-kind TestClusterConformance/TokenProjection
 passed driver-kind TestClusterConformance/AdoptRewritesTheRecord
+passed driver-kind TestClusterConformance/TarOutAndIn
 passed driver-home TestClusterTheImagesHomeIsWritable
 passed driver-confined TestClusterPodIsConfined
 
