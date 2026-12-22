@@ -36,7 +36,9 @@ func recoveryBackoff(attempt int) time.Duration {
 }
 
 // vanished is the lost rule's input: the desired sandboxes of this environment
-// with no counterpart in what the driver just listed.
+// with no counterpart in what the driver just listed, or with one the driver
+// itself reports Lost: a native main process that ended with the server that
+// started it, or a workspace claim whose volume is gone.
 //
 // A sandbox in Pending, Queued, Failed or Deleting is never lost. Pending and
 // Queued have not reached the driver, Failed never will, and Deleting is this
@@ -47,7 +49,9 @@ func (c *Controller) vanished(environment string, states []driver.State) []strin
 	defer c.mu.Unlock()
 	observed := make(map[string]struct{}, len(states))
 	for _, s := range states {
-		observed[s.ID] = struct{}{}
+		if s.Phase != driver.Lost {
+			observed[s.ID] = struct{}{}
+		}
 	}
 	var out []string
 	for id, obj := range c.objects {
@@ -83,11 +87,12 @@ func canBeLost(phase v1.SandboxPhase) bool {
 }
 
 // enforceLost re-reads one candidate under the controller's lock and acts only
-// while the driver still does not have it.
+// while the driver still does not have it, or still reports it Lost.
 //
 // The list is read without the lock, so a create can complete between the list
-// and the rule. Only ErrNotFound confirms a sandbox is lost; anything else
-// leaves it alone, because recreating a sandbox that exists would run it twice.
+// and the rule. Only ErrNotFound and a read that says Lost confirm a sandbox
+// is lost. Anything else leaves it alone, because recreating a sandbox that
+// exists would run it twice, and because the lost record ends its usage.
 func (c *Controller) enforceLost(ctx context.Context, id string, now time.Time) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -99,16 +104,16 @@ func (c *Controller) enforceLost(ctx context.Context, id string, now time.Time) 
 	if err != nil {
 		return false, err
 	}
-	_, err = d.Inspect(ctx, id)
+	state, err := d.Inspect(ctx, id)
 	switch {
-	case err == nil:
+	case err == nil && state.Phase != driver.Lost:
 		delete(c.lost, id)
 		return false, nil
-	case !errors.Is(err, driver.ErrNotFound):
+	case err != nil && !errors.Is(err, driver.ErrNotFound):
 		return false, err
 	}
 	if c.recovers {
-		return c.recoverLocked(ctx, obj, now)
+		return c.recoverLocked(ctx, obj, d, err == nil, now)
 	}
 	return c.graceLocked(ctx, obj, now)
 }
@@ -147,7 +152,11 @@ func (c *Controller) graceLocked(ctx context.Context, obj v1.Sandbox, now time.T
 // The annotations and the labels never left: they are the desired state this
 // recreation is made from, and so are the volumes it was bound to, which the
 // recreation mounts again.
-func (c *Controller) recoverLocked(ctx context.Context, obj v1.Sandbox, now time.Time) (bool, error) {
+//
+// remains says the driver still holds something of the sandbox, which it
+// reports Lost. That is removed first: a create over it would take it for the
+// sandbox already made and leave it as lost as it was.
+func (c *Controller) recoverLocked(ctx context.Context, obj v1.Sandbox, d driver.Driver, remains bool, now time.Time) (bool, error) {
 	id := obj.Status.ID
 	if next, waiting := c.retry[id]; waiting && now.Before(next) {
 		return false, nil
@@ -169,6 +178,13 @@ func (c *Controller) recoverLocked(ctx context.Context, obj v1.Sandbox, now time
 		delete(c.attempts, id)
 		delete(c.lost, id)
 		return true, c.persist(ctx, obj, MutationFailed)
+	}
+	if remains {
+		if err := d.Delete(ctx, id); err != nil && !errors.Is(err, driver.ErrNotFound) {
+			c.attempts[id] = attempt
+			c.retry[id] = now.Add(recoveryBackoff(attempt))
+			return false, fmt.Errorf("removing what the environment holds of the lost sandbox: %w", err)
+		}
 	}
 	// A volume the sandbox is bound to that is gone, failed or lost took
 	// its content with it, so the sandbox is not recreated without it: it
@@ -214,10 +230,6 @@ func (c *Controller) recoverLocked(ctx context.Context, obj v1.Sandbox, now time
 	token, state, err := c.mintToken(ctx, obj)
 	if err != nil {
 		c.retry[id] = now.Add(recoveryBackoff(attempt))
-		return false, err
-	}
-	d, err := c.driverFor(obj.Status.Environment)
-	if err != nil {
 		return false, err
 	}
 	_, err = d.Create(ctx, specOf(obj, lifecycle, c.egressSpec(c.sandboxEnvironment(obj), boundary.Map), boundary.Env, token))

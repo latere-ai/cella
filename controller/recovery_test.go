@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -475,6 +476,192 @@ func TestAStoreThatDoesNotAnswerUsesUpNoAttempt(t *testing.T) {
 	}
 	if got, err := c.Get(t.Context(), id, "alice"); err != nil || got.Status.Phase != driver.Running {
 		t.Fatalf("the sandbox is %s %s after the store came back: %v", got.Status.Phase, got.Status.Reason, err)
+	}
+}
+
+// lose has the driver report a sandbox Lost and go on listing it, which is
+// the native driver after its process restarted and a cluster whose volume
+// behind the workspace claim is gone.
+func lose(d *fakeDriver, id string) {
+	endWorkload(d, id, driver.Lost, "ProcessUnrecoverable", nil)
+}
+
+// TestASandboxReportedLostIsReapedAfterTheGrace: a sandbox its driver lists
+// and reports Lost is Lost on the tick that finds it, with one record however
+// many ticks follow, and is deleted with what the driver holds of it once the
+// grace has passed and not one second before.
+func TestASandboxReportedLostIsReapedAfterTheGrace(t *testing.T) {
+	const grace = 10 * time.Minute
+	c, d, clock, st := recovering(t, false, Options{LostGrace: grace})
+	id := created(t, c, "work").Status.ID
+	lose(d, id)
+
+	reap(t, c, 1)
+	if got := read(t, c, id).Status; got.Phase != PhaseLost || got.Reason != ReasonLost {
+		t.Fatalf("a sandbox its driver reports Lost is recorded %s/%s, want Lost/Lost", got.Phase, got.Reason)
+	}
+	clock.Advance(grace / 2)
+	reap(t, c, 1)
+	clock.Advance(grace/2 - time.Second)
+	reap(t, c, 1)
+	if got := read(t, c, id).Status.Phase; got != PhaseLost || st.count(id, MutationLost) != 1 {
+		t.Fatalf("one second before the grace the record says %s; journal %v", got, st.mutations(id))
+	}
+	clock.Advance(time.Second)
+	reap(t, c, 1)
+	if _, err := c.Get(t.Context(), id, "alice"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the lost record outlived its grace: %v", err)
+	}
+	if _, err := d.Inspect(t.Context(), id); !errors.Is(err, driver.ErrNotFound) {
+		t.Fatalf("what the driver held of the lost sandbox outlived its record: %v", err)
+	}
+	want := []string{MutationCreated, MutationStatus, MutationStarted, MutationLost, MutationDeleting, MutationDeleted}
+	if got := st.mutations(id); !slices.Equal(got, want) {
+		t.Fatalf("the journal reads %v, want %v", got, want)
+	}
+}
+
+// TestASandboxReportedLostIsRecovered: with a durable store, what the driver
+// still holds of a sandbox it reports Lost is removed and the sandbox is made
+// again under its id. The record names the identity the new workload was
+// given, and the lost one's is revoked.
+func TestASandboxReportedLostIsRecovered(t *testing.T) {
+	clock := newClock()
+	st, tokens, fake := newDurable(true), newTokens(clock, time.Hour), newDriver(clock)
+	c := withDriver(t, st, existing{fake}, clock, Options{Tokens: tokens})
+	id := created(t, c, "work").Status.ID
+	before := *st.objects[id].Status.TokenState
+	lose(fake, id)
+
+	reap(t, c, 3)
+	after := read(t, c, id).Status
+	if after.Phase != driver.Running || fake.state(id).Phase != driver.Running {
+		t.Fatalf("the record says %s and the driver %s, want both Running; journal %v", after.Phase, fake.state(id).Phase, st.mutations(id))
+	}
+	want := []string{MutationCreated, MutationStatus, MutationStarted, MutationLost, MutationRecovering, MutationRecovered}
+	if got := st.mutations(id); !slices.Equal(got, want) {
+		t.Fatalf("the journal reads %v, want %v", got, want)
+	}
+	stored := st.objects[id].Status.TokenState
+	if stored.JTI == before.JTI || fake.tokenOf(id) != "token-"+stored.JTI {
+		t.Fatalf("the record names %s and the workload holds %q", stored.JTI, fake.tokenOf(id))
+	}
+	if _, revoked, _ := tokens.read(); !slices.Equal(revoked, []string{before.JTI}) {
+		t.Fatalf("revoked %v, want the lost sandbox's %s", revoked, before.JTI)
+	}
+}
+
+// TestALostSandboxTheDriverKeepsBacksOff: a driver that does not let go of
+// what it reports Lost has failed the attempt. The next one waits out the
+// backoff, one that finds the driver answering again recovers the sandbox,
+// and a driver that never lets go ends it Failed with RecoveryExhausted.
+func TestALostSandboxTheDriverKeepsBacksOff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers bool
+		phase   v1.SandboxPhase
+		reason  string
+	}{{"lets go at last", true, driver.Running, ""}, {"never lets go", false, PhaseFailed, ReasonRecoveryExhausted}} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newClock()
+			st, fake := newDurable(true), newDriver(clock)
+			c := withDriver(t, st, existing{fake}, clock, Options{RecoveryAttempts: 2})
+			id := created(t, c, "work").Status.ID
+			lose(fake, id)
+			stuck := errors.New("the claim is still attached")
+			fake.set(func(d *fakeDriver) { d.deleteErr = stuck })
+
+			if _, err := c.Reap(t.Context()); !errors.Is(err, stuck) {
+				t.Fatalf("the tick returned %v, want the driver's failure", err)
+			}
+			clock.Advance(recoveryFloor - time.Second)
+			reap(t, c, 1)
+			if tc.answers {
+				fake.set(func(d *fakeDriver) { d.deleteErr = nil })
+			}
+			clock.Advance(recoveryCeiling)
+			if _, err := c.Reap(t.Context()); (err == nil) != tc.answers {
+				t.Fatalf("the second attempt returned %v", err)
+			}
+			clock.Advance(recoveryCeiling)
+			reap(t, c, 1)
+			if got := read(t, c, id).Status; got.Phase != tc.phase || got.Reason != tc.reason || st.count(id, MutationLost) != 1 {
+				t.Fatalf("the record says %s %q, want %s %q; journal %v", got.Phase, got.Reason, tc.phase, tc.reason, st.mutations(id))
+			}
+		})
+	}
+}
+
+// TestASandboxBrieflyReportedLostIsLeftAlone: Lost ends a sandbox's usage, so
+// one the driver lists Lost is written Lost only where the read under the
+// controller's lock says so too. A driver that has it running again, or that
+// does not answer, moves no record and removes nothing.
+func TestASandboxBrieflyReportedLostIsLeftAlone(t *testing.T) {
+	silent := errors.New("the driver is unreachable")
+	for _, tc := range []struct {
+		name string
+		then func(d *fakeDriver, id string)
+		want error
+	}{
+		{"it runs again", func(d *fakeDriver, id string) { endWorkload(d, id, driver.Running, "", nil) }, nil},
+		{"the read fails", func(d *fakeDriver, _ string) { d.set(func(d *fakeDriver) { d.inspectErr = silent }) }, silent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, d, _, st := recovering(t, true, Options{})
+			id := created(t, c, "work").Status.ID
+			lose(d, id)
+			before := st.mutations(id)
+			d.set(func(f *fakeDriver) { f.onList = func() { tc.then(d, id) } })
+			if _, err := c.Reap(t.Context()); !errors.Is(err, tc.want) {
+				t.Fatalf("the tick returned %v, want %v", err, tc.want)
+			}
+			if got := read(t, c, id).Status.Phase; got != driver.Running || !slices.Equal(st.mutations(id), before) {
+				t.Fatalf("the record says %s; journal %v, want nothing after %v", got, st.mutations(id), before)
+			}
+			if _, deletes, _ := d.acted(); len(deletes) != 0 {
+				t.Fatalf("the driver was asked to delete %v", deletes)
+			}
+		})
+	}
+}
+
+// TestAMainProcessLostWithItsServerIsRecovered drives the rule over the
+// native driver: a second driver opened on the files of one whose process is
+// gone reports the main process Lost, and the next tick runs it again under
+// the same id.
+func TestAMainProcessLostWithItsServerIsRecovered(t *testing.T) {
+	root, left := t.TempDir(), t.TempDir()
+	first, err := native.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = first.Close() })
+	clock, st := newClock(), newDurable(true)
+	c := withDriver(t, st, first, clock, Options{})
+	job := workspace()
+	job.Spec.Command = []string{"sleep", "60"}
+	obj, err := realized(t.Context(), c, job, "alice", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := obj.Status.ID
+	if err := os.CopyFS(left, os.DirFS(root)); err != nil {
+		t.Fatal(err)
+	}
+	second, err := native.New(left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = second.Close() })
+	if state, err := second.Inspect(t.Context(), id); err != nil || state.Phase != driver.Lost {
+		t.Fatalf("the reopened driver reports %s: %v, want Lost", state.Phase, err)
+	}
+	c.setDriver("default", second)
+
+	reap(t, c, 1)
+	state, err := second.Inspect(t.Context(), id)
+	if got := read(t, c, id).Status.Phase; err != nil || state.Phase != driver.Running || got != driver.Running {
+		t.Fatalf("the driver reports %s (%v) and the record %s, want both Running; journal %v", state.Phase, err, got, st.mutations(id))
 	}
 }
 

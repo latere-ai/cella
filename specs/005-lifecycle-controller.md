@@ -53,7 +53,7 @@ stateDiagram-v2
   Pending --> Starting: driver has the object (watch)
   Starting --> Running: Ready condition true (watch)
   Starting --> Failed: terminal error, reason DriverFailed (watch)
-  Starting --> Lost: object gone (watch)
+  Starting --> Lost: object gone, or its driver reports it Lost (reaper)
   Running --> Stopped: main process exited 0, reason Exited (reaper)
   Running --> Failed: main process exited non-zero or killed, reason Exited or OOMKilled (reaper)
   Running --> Stopping: Stop (API), autoStop (reaper), preemption (scheduler)
@@ -73,8 +73,8 @@ stateDiagram-v2
   Failed --> Starting: Start, where the runtime holds the workspace (API)
   Failed --> Starting: Update raises resources.max.memory of a sandbox killed for memory at it, reason MemoryRaised (API, autosize)
   Recovering --> Deleting: Delete (API), parent deleted (cascade)
-  Running --> Lost: object gone (watch)
-  Stopped --> Lost: object gone (watch)
+  Running --> Lost: object gone, or its driver reports it Lost (reaper)
+  Stopped --> Lost: object gone, or its driver reports it Lost (reaper)
   Lost --> Recovering: desired state durable, environment Ready (reaper)
   Lost --> Deleting: not durable, grace passed, environment Ready (reaper)
   Recovering --> Starting: recreated (controller)
@@ -326,6 +326,14 @@ intent deleted. When the environment returns to `Ready`, the next tick
 lists it, and every desired sandbox its driver does not hold is
 `Lost` and enters the lost rule from that tick.
 
+A sandbox its driver lists and reports `Lost` itself is lost in the
+same way: a native main process that ended with the server that started
+it, or a workspace claim whose volume is gone. It takes the same rule,
+the same grace and the same recovery. `sandbox.lost` ends what a meter
+counts, so in both cases the sandbox is read again under the
+controller's lock first, and a read that fails, or that finds it in any
+other phase, writes nothing.
+
 Activity: the API's exec, attach, input, and file handlers call
 `Controller.Touch(id)`, which coalesces per sandbox and calls
 `Driver.Touch` at most once per `TouchInterval`, so a busy terminal
@@ -348,8 +356,11 @@ reattached. The managed workspace and every `Volume` that still exists keep thei
 files; where the driver could not keep the managed workspace of a lost
 object, it is empty again and `WorkspaceReady` says `Recreated`. A volume that no longer exists ends
 recovery in `Failed` with `VolumesAttached: False` naming it and
-reason `VolumeMissing`. Attempts back off from 30 seconds doubling to
-8 minutes; after `RecoveryAttempts` the sandbox is `Failed` with
+reason `VolumeMissing`. Whatever the driver still holds of a sandbox it
+reports `Lost`, the managed workspace included, is deleted before the
+create, which would otherwise adopt it as the sandbox already made; a
+delete the driver refuses is a failed attempt. Attempts back off from
+30 seconds doubling to 8 minutes; after `RecoveryAttempts` the sandbox is `Failed` with
 reason `RecoveryExhausted`. Success emits `sandbox.recovered` with
 what was kept. Without a durable store, desired state dies with the
 process, and a lost sandbox passes through `Deleting` after the grace
@@ -413,6 +424,7 @@ store behind `Store` ([[010-state]]); the token's shape
 | A running command holds its sandbox active until it ends, in both exec forms and over the exec socket, and stamps nothing after | `TestARunningCommandHoldsItsSandboxActive`, `TestACommandOverTheExecSocketHoldsItsSandboxActive` | built |
 | A `Lost` sandbox with Postgres recovers with the same id, a new token, the old `jti` revoked, and its volumes' files; a managed workspace the driver lost is `Recreated`; a missing volume is `Failed VolumeMissing`; exhausted attempts are `Failed RecoveryExhausted` with the stated backoff | `TestRecoveryRecreates`, `TestRecoveryAdopts`, `TestRecoveryExhausts`, `TestRecoveryMintsAndRevokes`, `TestRecoveryFailsAVolumeMissing` | built for the id, name, labels, annotations and lifecycle, and for the exhausted attempts with their backoff ([[043-postgres-store]]), and for the new token with the previous `jti` revoked ([[045-workload-tokens]]); the workspace and the volumes wait for [[019-volumes]]; the remount of its volumes and `Failed VolumeMissing` on a volume gone, failed or lost by [[084-image-volumes]] as `TestRecoveryFailsAVolumeMissing` |
 | Without a durable store a lost sandbox is `Deleting` after the grace with reason `Lost` | `TestLostGraceReaps` | built ([[043-postgres-store]]) |
+| A sandbox its driver lists and reports `Lost` is recorded `Lost` once, and is deleted after the grace or recovered as one the driver does not hold; one that is no longer `Lost` when it is read again, or cannot be read, is left alone | `TestASandboxReportedLostIsReapedAfterTheGrace`, `TestASandboxReportedLostIsRecovered`, `TestALostSandboxTheDriverKeepsBacksOff`, `TestASandboxBrieflyReportedLostIsLeftAlone`, `TestAMainProcessLostWithItsServerIsRecovered` over the native driver | built |
 | Deleting a root deletes descendants deepest first with reason `Parent`, then the root; volumes are detached, `retain: false` volumes with no other attachment deleted, `retain: true` kept; the map is purged and the `jti` revoked | `TestCascade` | built ([[040-mesh-and-spawn]]) for the deepest-first order, the `Parent` reason on every descendant and the tree's removal; the map purge and the `jti` revocation are not asserted on the cascade path, and the volume rules are held on the single delete by `TestRetainAndDelete` ([[084-image-volumes]]) |
 | Each `Event` type has its phase effect; `relist` and a closed channel rebuild the environment's observed state and resume | `TestWatchEvents`, `TestWatchResumesAfterRelist` | not built |
 | `controller` imports nothing under `internal/` | `TestControllerImports` | not built |
