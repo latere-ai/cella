@@ -327,7 +327,7 @@ doubles to thirty. A stream the control plane accepted sets it back to one
 second, so a worker whose stream ended because the control plane restarted
 dials again after a second, however often that has happened before. Each
 connection begins with a registration, so the control plane always knows
-which process is claiming work.
+which process is serving it.
 
 A control plane that runs
 [several replicas](kubernetes.md#running-more-than-one-replica) holds every
@@ -339,8 +339,10 @@ The control plane stops counting a worker after
 `CELLA_ENVIRONMENT_OFFLINE` (two minutes by default) without a heartbeat,
 and never sooner than the 45 second lease a worker's own connection runs
 under, so a short window cannot declare a healthy worker gone between two
-heartbeats. Operations that were in flight on a stream that dropped are
-failed, and the caller retries.
+heartbeats. An operation in flight on a stream that dropped fails, and the
+caller sees that error. It is not sent again, because the worker may have
+carried it out before the stream dropped: read the sandbox, then decide
+whether to repeat the call.
 
 ## Long streams and slow callers
 
@@ -368,8 +370,8 @@ have the window.
 
 ## Running several
 
-Several workers may serve one environment. Each registers, each claims
-what it can, and the work is shared.
+Several workers may serve one environment. Each registers, and the
+control plane sends each operation to the live worker it heard from last.
 
 They must agree: the environment records the driver name and the
 isolation class from the first registration, and a later worker that
@@ -521,9 +523,9 @@ metadata:
     app.kubernetes.io/name: cellad
     app.kubernetes.io/component: worker
 spec:
-  # Several workers may serve one environment: each registers, each claims
-  # what it can, and the operations table is the arbiter. They must agree
-  # on the driver and the isolation class, which one image and one
+  # Several workers may serve one environment: each registers, and each
+  # operation goes to the live worker last heard from. They must agree on
+  # the driver and the isolation class, which one image and one
   # configuration give them.
   replicas: 1
   selector:

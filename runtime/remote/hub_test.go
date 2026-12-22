@@ -7,10 +7,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"io"
-	"maps"
 	"net"
 	"path/filepath"
 	"strings"
@@ -25,121 +23,82 @@ import (
 	"latere.ai/x/cella/runtime/runtimetest"
 )
 
-// recordingQueue is the operations table of design 010 as the hub uses it:
-// the row per operation and the answer that ends it.
-type recordingQueue struct {
-	mu         sync.Mutex
-	enqueued   []string
-	acked      map[string][]byte
-	enqueueErr error
-	ackErr     error
+// blockedStart is a driver whose Start says it began and then waits for its
+// context to end.
+type blockedStart struct {
+	runtimetest.Nop
+	began chan string
 }
 
-func newQueue() *recordingQueue { return &recordingQueue{acked: map[string][]byte{}} }
+func (b blockedStart) Start(ctx context.Context, id string) error {
+	b.began <- id
+	<-ctx.Done()
+	return ctx.Err()
+}
 
-func (q *recordingQueue) Enqueue(_ context.Context, _, id, _, opType string, payload []byte) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.enqueueErr != nil {
-		return q.enqueueErr
+// TestAnOperationInFlightFailsWithItsConnection: an operation a worker had
+// begun when its connection ended fails for the caller that issued it, and no
+// other worker is sent it afterwards.
+func TestAnOperationInFlightFailsWithItsConnection(t *testing.T) {
+	first := blockedStart{began: make(chan string, 1)}
+	s := openSeam(t, first)
+	answered := make(chan error, 1)
+	go func() { answered <- s.driver.Start(context.Background(), "sbx_1") }()
+	select {
+	case <-first.began:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the operation never reached the worker")
 	}
-	if len(payload) == 0 {
-		return errors.New("an operation row carries its arguments")
+	_ = s.workerSide.Close()
+	select {
+	case err := <-answered:
+		if err == nil {
+			t.Fatal("an operation whose connection ended reads as done")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("an operation whose connection ended never answered its caller")
 	}
-	q.enqueued = append(q.enqueued, id+" "+opType)
-	return nil
-}
 
-func (q *recordingQueue) Acknowledge(_ context.Context, id string, result []byte) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.ackErr != nil {
-		return q.ackErr
-	}
-	q.acked[id] = result
-	return nil
-}
-
-func (q *recordingQueue) rows() ([]string, map[string][]byte) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	acked := make(map[string][]byte, len(q.acked))
-	maps.Copy(acked, q.acked)
-	return append([]string(nil), q.enqueued...), acked
-}
-
-// TestHubRecordsEveryOperation holds that the table is the record: one row per
-// operation, with the `op_` id of design 001, and the answer written back.
-func TestHubRecordsEveryOperation(t *testing.T) {
-	host, err := native.New(filepath.Join(t.TempDir(), "native"))
+	second := blockedStart{began: make(chan string, 1)}
+	registered, err := s.hub.Register("env_test", remote.Registration{Driver: second.Name(), Isolation: second.Isolation()})
 	if err != nil {
-		t.Fatalf("the worker's own driver did not open: %v", err)
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = host.Close() })
-	queue := newQueue()
-	s := openSeamWith(t, host, remote.HubOptions{Offline: time.Minute, Queue: queue})
-
-	ref, err := s.driver.Create(t.Context(), driver.CreateSpec{
-		ID: "sbx_recorded", Name: "recorded", Owner: "ops", Command: []string{"sleep", "30"},
+	control, workerSide := net.Pipe()
+	ctx, cancel := context.WithCancel(context.Background())
+	server := remote.NewServer(&pipeConn{conn: workerSide}, remote.ServerOptions{Worker: registered.Worker, Driver: second})
+	var streams sync.WaitGroup
+	streams.Go(func() { _ = s.hub.Serve(ctx, "env_test", &pipeConn{conn: control}) })
+	streams.Go(func() { _ = server.Run(ctx) })
+	t.Cleanup(func() {
+		cancel()
+		_ = control.Close()
+		_ = workerSide.Close()
+		streams.Wait()
 	})
-	if err != nil {
-		t.Fatalf("the create failed: %v", err)
+	waitReady(t, s.driver)
+	// Frames arrive in the order they were sent, so an answered call says
+	// everything sent to this worker before it has arrived.
+	if err = s.driver.Stop(t.Context(), "sbx_2"); err != nil {
+		t.Fatalf("the second worker answered %v", err)
 	}
-	t.Cleanup(func() { _ = s.driver.Delete(context.Background(), ref.ID) })
-
-	enqueued, acked := queue.rows()
-	if len(enqueued) == 0 {
-		t.Fatalf("the create wrote no row")
-	}
-	for _, row := range enqueued {
-		if len(row) < len(remote.OperationIDPrefix) || row[:len(remote.OperationIDPrefix)] != remote.OperationIDPrefix {
-			t.Errorf("the row %q does not carry the op_ prefix of design 001", row)
-		}
-	}
-	if len(acked) == 0 {
-		t.Fatalf("no row was answered")
-	}
-	for id, result := range acked {
-		var answer struct {
-			OK  bool `json:"ok"`
-			Res *struct {
-				Ref *driver.Ref `json:"ref"`
-			} `json:"response"`
-		}
-		if err = json.Unmarshal(result, &answer); err != nil {
-			t.Fatalf("the answer of %s did not decode: %v", id, err)
-		}
-		if !answer.OK {
-			t.Errorf("the answer of %s is a refusal: %s", id, result)
-		}
+	select {
+	case id := <-second.began:
+		t.Errorf("the second worker was sent the start of %s, which had failed", id)
+	default:
 	}
 }
 
-// TestHubRefusesWhenTheRowCannotBeWritten holds that an operation the table
-// refused is never sent: the record and the work commit together.
-func TestHubRefusesWhenTheRowCannotBeWritten(t *testing.T) {
-	host, err := native.New(filepath.Join(t.TempDir(), "native"))
-	if err != nil {
-		t.Fatalf("the worker's own driver did not open: %v", err)
+// TestARequestNoFrameCarriesSaysSo: arguments past the bound of a frame are
+// refused by name, never as an environment without a worker.
+func TestARequestNoFrameCarriesSaysSo(t *testing.T) {
+	s := openSeam(t, runtimetest.Nop{})
+	err := s.driver.Start(t.Context(), strings.Repeat("x", remote.MaxFrameBytes))
+	if !errors.Is(err, remote.ErrFrame) || errors.Is(err, remote.ErrNoWorker) {
+		t.Errorf("a request past the frame's bound is %v, want ErrFrame", err)
 	}
-	t.Cleanup(func() { _ = host.Close() })
-	queue := newQueue()
-	queue.enqueueErr = errors.New("the database is gone")
-	s := openSeamWith(t, host, remote.HubOptions{Offline: time.Minute, Queue: queue})
-
-	if err = s.driver.Start(t.Context(), "sbx_1"); err == nil || !contains(err.Error(), "the database is gone") {
-		t.Errorf("an operation whose row could not be written answered %v", err)
-	}
-	// An acknowledgment that cannot be written is logged and never returned:
-	// the operation the caller asked for has already happened.
-	queue.enqueueErr, queue.ackErr = nil, errors.New("the database is gone")
-	ref, err := s.driver.Create(t.Context(), driver.CreateSpec{
-		ID: "sbx_unacked", Name: "unacked", Owner: "ops", Command: []string{"sleep", "30"},
-	})
-	if err != nil {
-		t.Errorf("a create whose row could not be answered was refused: %v", err)
-	} else {
-		_ = s.driver.Delete(context.Background(), ref.ID)
+	if err = s.driver.Start(t.Context(), "sbx_1"); err != nil {
+		t.Errorf("the call after it is %v", err)
 	}
 }
 

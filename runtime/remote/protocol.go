@@ -39,8 +39,8 @@ const DriverName = "remote"
 
 // The bounds of the stream. A frame is at most MaxFrameBytes, each side sends
 // a heartbeat every HeartbeatInterval, and a connection with none for
-// HeartbeatTimeout is closed by either side, which is the lease after which a
-// worker's claims are redelivered.
+// HeartbeatTimeout is closed by either side, which ends every operation in
+// flight on it.
 const (
 	MaxFrameBytes     = 1 << 20
 	HeartbeatInterval = 15 * time.Second
@@ -56,13 +56,8 @@ const (
 const DefaultWindow = 8 * MaxFrameBytes
 
 // OperationIDLen is the fixed width of the operation id every frame opens
-// with, and OperationIDPrefix the kind prefix the row in the operations table
-// carries. The frame's id is fixed width so a frame is parsed without a
-// length, and the row's is prefixed like every other id of design 001.
-const (
-	OperationIDLen    = 26
-	OperationIDPrefix = "op_"
-)
+// with, so a frame is parsed without a length.
+const OperationIDLen = 26
 
 // NewOperationID mints one operation id: 26 characters of base32, which is
 // the width every frame opens with.
@@ -148,8 +143,8 @@ const (
 	OpRemove    = "Remove"
 	OpMove      = "Move"
 	// OpWatch is the connection's own long-lived operation, opened by the
-	// control plane on a worker whose driver watches. It is not a row of the
-	// operations table and it ends with the connection.
+	// control plane on a worker whose driver watches. It ends with the
+	// connection.
 	OpWatch = "Watch"
 )
 

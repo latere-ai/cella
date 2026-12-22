@@ -85,8 +85,8 @@ func (s *Server) Run(ctx context.Context) error {
 	go s.beat(ctx)
 	s.report(ctx, true)
 	err := s.link.Run(ctx)
-	// Every operation still running belongs to a connection that is gone;
-	// the control plane redelivers what it can and fails the rest.
+	// Every operation still running belongs to a connection that is gone. The
+	// control plane fails each and sends none again, so none may go on here.
 	s.mu.Lock()
 	for _, cancel := range s.running {
 		cancel()

@@ -22,8 +22,8 @@ An `Environment` is a place sandboxes run. The default one is the
 driver `cellad` runs in-process. Every other one is registered: an
 operator applies it, mints it a key, and a worker on the operator's
 infrastructure connects outbound with that key, reports what its
-driver can do, and claims operations. The control plane never dials
-in. This is how a customer runs sandboxes on their own cluster or
+driver can do, and runs the operations it is sent. The control plane
+never dials in. This is how a customer runs sandboxes on their own cluster or
 their own machines against a control plane someone else operates, and
 how one control plane spans regions.
 
@@ -139,7 +139,7 @@ names is reserved to the control plane's own object. The rules of the
 shape.
 
 `status` is written by the replica holding the `environments` lease
-([[010-state]]), every 5 seconds, from the `workers` rows, the
+([[010-state]]), every 5 seconds, from the registrations it holds, the
 gateways connected, and the driver's `Ready`:
 
 | Phase | When | Gates |
@@ -201,8 +201,8 @@ POST /v1/environments/{id}/workers      Authorization: Bearer <environment key>
 Registration is refused with `environment_mismatch` (422) when
 `isolation` differs from `spec.isolation` or `driver` differs from the
 recorded one. The worker id is a `wrk_` ULID the control plane mints
-per registration; a worker that restarts registers again and its old
-claims lapse. A worker whose own `Preflight` fails exits 1 and never
+per registration; a worker that restarts registers again under a new
+one. A worker whose own `Preflight` fails exits 1 and never
 registers. Capacity: `spec.capacity` is the ceiling; the live workers'
 reports sum to what the substrate can hold; placement admits against
 the lesser of the two ([[020-scheduling-and-sets]]).
@@ -218,13 +218,13 @@ and the client apply ([[018-egress-and-secrets]], [[011-agent-client]]);
 runs `Preflight`; registers; and opens one WebSocket to
 `GET /v1/environments/{id}/operations`, subprotocol `cella.worker.v1`
 ([[008-api]]), with the environment key as bearer and its worker id in
-`hello`. Several workers may serve one environment; each claims what it
-can and the operations table is the arbiter ([[010-state]]). The
+`hello`. Several workers may serve one environment; each operation goes
+to the live worker last heard from. The
 stream drops on any error and is reopened with backoff from 1 second
 doubling to 30 seconds; a heartbeat every 15 seconds, in both
 directions, and a connection without one for 45 seconds is closed by
-either side, which is the lease after which a worker's claims are
-redelivered. The worker keeps nothing but what its driver stamps into
+either side, which ends every operation in flight on it. The worker
+keeps nothing but what its driver stamps into
 its substrate, so a replaced host loses nothing the control plane had.
 
 ### The stream
@@ -235,7 +235,7 @@ Control frames are JSON:
 
 | Message | Direction | Meaning |
 |---|---|---|
-| `hello {worker, versions, window, watch}` | up, first | the registered worker id, the highest operation id it has acknowledged, the window it grants per sub-stream, and whether its driver watches |
+| `hello {worker, versions, window, watch}` | up, first | the registered worker id, the window it grants per sub-stream, and whether its driver watches |
 | `hello {window}` | down, in answer | the window the control plane grants, sent only to a worker that announced one; it turns credit on for the connection, and a side that neither announces nor answers one keeps the stream without credit, so two releases interoperate |
 | `heartbeat` | both | every 15 seconds |
 | `operation {id, type, sandbox, payload, desiredVersion, traceparent}` | down | one driver call, carrying the W3C trace context the worker continues ([[017-observability]]); the worker answers with a conflict when its observed state's version is not `desiredVersion` |
@@ -261,10 +261,14 @@ result is the method's non-stream returns. The exceptions:
 | `Create` | the payload carries the workload token, the CA, and the placeholders the worker's driver projects; the worker never mints a token |
 
 A sub-stream is closed by a zero-length frame. A caller's disconnect at
-the API ([[008-api]]) sends `cancel`. Frames are at most 1 MiB. On
-reconnect, `hello` names the last acknowledged operation and the
-control plane redelivers, through the operations table, every claimed
-operation whose worker lease lapsed, exactly once to a live worker.
+the API ([[008-api]]) sends `cancel`. Frames are at most 1 MiB.
+
+An operation in flight when its connection ends fails, and the caller
+reads that error. It is sent to no other worker and not again on the
+next connection: the worker may have carried it out before the
+connection ended, and a command run twice is worse than one whose end
+is unknown. The caller decides whether to ask again, and what the
+worker reports on its next connection says what became of the sandbox.
 
 ### Identity across the seam
 
@@ -316,7 +320,7 @@ connection ([[012-test-stubs-and-tiers]]).
 | An exec of 64 MiB output, an attach with resize, a dial, a screen, and a tar both ways stream through one connection under credit without buffering more than the window | `TestRemoteStreams` | partial: the exec of 64 MiB, the attach with resize, the tar both ways and a file read past the window are built as `TestRemoteStreams`, measured at the window on both sides, with a stalled reader holding only its own stream as `TestAStalledReaderHoldsOnlyItsOwnStream` and over the WebSocket as `TestAStalledCallerKeepsTheStream` ([[061-worker-stream-credit]]); the dial and the screen are not built, because the remote driver implements neither `Dialer` nor `DisplayDriver` |
 | A caller's disconnect cancels the operation on the worker within one heartbeat | `TestCancelCrossesTheSeam` | built, [[051-environments-and-workers]] |
 | `Watch` events cross the seam and a `relist` triggers a `List` | `TestRemoteWatch` | built over a fake driver, with `TestAWatchThatFallsBehindRelists` and `TestAClosedWatchRelists` ([[061-worker-stream-credit]]): the runtime contract declares no `Watch` and no driver implements one, so the seam declares `Watcher` in `runtime/remote` |
-| A dropped connection redelivers unacknowledged operations exactly once to a live worker after the lease | the `Redelivery` case of `TestSuiteHoldsTheMemoryAdapter` and `TestPostgresStore` | built at the store as `storetest`'s `Redelivery` case over both adapters; the hub reads the live registrations from memory and a fleet reads them from the table, [[051-environments-and-workers]] |
+| An operation in flight when its connection ends fails for its caller and is sent to no other worker | `TestAnOperationInFlightFailsWithItsConnection` | built |
 | An environment with no heartbeat goes `Offline`, its running sandboxes are held `Lost`, and recover when a worker returns | `TestCreateOnAnEnvironmentBelowReady`, `TestWorkerEnvironmentEndToEnd` | built for the transition and the return as `TestCreateOnAnEnvironmentBelowReady` and `TestWorkerEnvironmentEndToEnd`, which also holds that the sandboxes already placed survive it ([[054-environments-desired-state]]); the `Lost` hold is [[005-lifecycle-controller]]'s and is not built |
 | The control plane makes no outbound connection to a worker's host during the whole worker and kind tiers | `TestNoInboundToTheDataPlane`, run as [[012-test-stubs-and-tiers]]'s `TestWorkerNoInbound` and `TestClusterWorkerNoInbound` | not built |
 | A non-loopback `http://` `CELLA_URL` is refused at start unless the hatch is set | `TestLoadWorkerRefusals`, `TestWorkerRoleRefusesItsConfiguration` | built as `TestLoadWorkerRefusals` and `TestWorkerRoleRefusesItsConfiguration`, [[051-environments-and-workers]] |

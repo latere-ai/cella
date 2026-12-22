@@ -165,8 +165,8 @@ func (h *handler) decideServe(ctx context.Context, r *http.Request, key auth.Cal
 }
 
 // registerWorker records one worker and its driver and answers with the id it
-// claims under. A worker that restarts registers again and its old claims
-// lapse, so nothing is held by an id nobody answers for.
+// opens its stream under. A worker that restarts registers again and takes a
+// new one.
 func (h *handler) registerWorker(w http.ResponseWriter, r *http.Request, key auth.Caller, environment string) {
 	body, err := h.readBody(w, r)
 	if err != nil {

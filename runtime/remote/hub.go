@@ -5,8 +5,6 @@ package remote
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -80,16 +78,6 @@ type Replacement struct {
 	Replaced bool
 }
 
-// Queue is the operations table of design 010 as the hub uses it: the row
-// that records who holds an operation, so a dropped connection redelivers to
-// whichever worker and replica is live. It is optional. Without one the hub
-// keeps the operation in memory alone, which is what a single process with no
-// store does.
-type Queue interface {
-	Enqueue(ctx context.Context, environment, id, sandbox, opType string, payload []byte) error
-	Acknowledge(ctx context.Context, id string, result []byte) error
-}
-
 // HubOptions configures the control plane's side of every worker stream.
 type HubOptions struct {
 	// Offline is how long without a heartbeat before an environment's
@@ -99,8 +87,7 @@ type HubOptions struct {
 	// built-in generator.
 	NewID func() string
 	// Now is the clock, for the phase loop's tests. Nil is the wall clock.
-	Now   func() time.Time
-	Queue Queue
+	Now func() time.Time
 	// Window is the credit the control plane grants per sub-stream, which it
 	// announces in answer to a worker's hello. Zero takes DefaultWindow.
 	Window int
@@ -115,7 +102,6 @@ type Hub struct {
 	offline time.Duration
 	newID   func() string
 	now     func() time.Time
-	queue   Queue
 	window  int
 	log     *slog.Logger
 
@@ -199,7 +185,7 @@ type worker struct {
 // NewHub returns a hub holding no environment and no connection.
 func NewHub(o HubOptions) *Hub {
 	h := &Hub{
-		offline: o.Offline, newID: o.NewID, now: o.Now, queue: o.Queue, window: o.Window, log: o.Log,
+		offline: o.Offline, newID: o.NewID, now: o.Now, window: o.Window, log: o.Log,
 		environments: map[string]*environment{}, creates: map[string]pendingCreate{},
 		unopened: map[workerKey]endedBeforeStream{},
 	}
@@ -604,8 +590,8 @@ func recheckAfter(ttl time.Duration) time.Duration {
 }
 
 // issue sends one operation of the connection's own on this connection
-// alone: the Watch, and the List a relist asks for. Neither is a row of the
-// operations table, because neither is a caller's and neither is redelivered.
+// alone: the Watch, and the List a relist asks for. Neither is a caller's, and
+// both end with the connection.
 func (c *connection) issue(opType string, req Request) (*Channel, error) {
 	id := c.hub.newID()
 	channel := c.link.Open(id, false)
@@ -1091,9 +1077,11 @@ func (t *transport) Watch(ctx context.Context) (<-chan Event, error) {
 	return s.out, nil
 }
 
-// Open enqueues one operation and sends it to a live worker. The row records
-// the claim, so a worker that went away has its lifecycle operations
-// redelivered; the frames travel on the connection the worker opened.
+// Open sends one operation to a live worker on the connection that worker
+// opened, and its frames travel there. An operation in flight when the
+// connection ends fails with it: nobody can tell whether the worker carried it
+// out, so the hub sends it to no other worker, and the caller, who reads the
+// error, decides whether to ask again.
 //
 // The link is read under the hub's lock, with the worker it belongs to: a
 // stream that ends clears it under that lock, and an operation issued at that
@@ -1110,15 +1098,6 @@ func (t *transport) Open(ctx context.Context, opType string, req Request) (Strea
 		return nil, ErrNoWorker
 	}
 	id := t.hub.newID()
-	payload, err := json.Marshal(req, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
-	if err != nil {
-		return nil, fmt.Errorf("remote: %s: %w", opType, err)
-	}
-	if t.hub.queue != nil {
-		if err = t.hub.queue.Enqueue(ctx, t.environment, OperationIDPrefix+id, req.ID, opType, payload); err != nil {
-			return nil, err
-		}
-	}
 	channel := link.Open(id, opType == OpAttach)
 	if opType == OpCreate {
 		t.hub.mu.Lock()
@@ -1129,9 +1108,13 @@ func (t *transport) Open(ctx context.Context, opType string, req Request) (Strea
 		t.hub.mu.Unlock()
 	}
 	message := Message{Type: MessageOperation, Operation: id, Request: &req}
-	if err = link.Send(id, withOperationType(message, opType)); err != nil {
+	if err := link.Send(id, withOperationType(message, opType)); err != nil {
 		link.Drop(id)
 		t.hub.forgetCreate(id)
+		if errors.Is(err, ErrFrame) {
+			// The arguments do not fit a frame, which no worker would take.
+			return nil, fmt.Errorf("remote: %s: %w", opType, err)
+		}
 		return nil, ErrNoWorker
 	}
 	stream := &hubStream{hub: t.hub, channel: channel, id: id, opened: ctx}
@@ -1159,8 +1142,7 @@ func withOperationType(m Message, opType string) Message {
 // OperationType reads the type one operation message carries.
 func OperationType(m Message) string { return m.Worker }
 
-// hubStream is one operation on the control plane's side, which acknowledges
-// the row when the answer arrives.
+// hubStream is one operation on the control plane's side.
 type hubStream struct {
 	hub     *Hub
 	channel *Channel
@@ -1201,26 +1183,7 @@ func (s *hubStream) Result(ctx context.Context) (Response, error) {
 	if opened := s.opened.Err(); opened != nil && err != nil {
 		err = opened
 	}
-	if s.hub.queue != nil {
-		record, marshalErr := json.Marshal(struct {
-			OK    bool      `json:"ok"`
-			Res   *Response `json:"response,omitzero"`
-			Error string    `json:"error,omitempty"`
-		}{OK: err == nil, Res: &res, Error: errorText(err)}, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
-		if marshalErr == nil {
-			if ackErr := s.hub.queue.Acknowledge(ctx, OperationIDPrefix+s.id, record); ackErr != nil {
-				s.hub.log.WarnContext(ctx, "an operation's result was not recorded", "operation", s.id, "err", ackErr)
-			}
-		}
-	}
 	return res, err
-}
-
-func errorText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 // intersect is what all of an environment's workers can do. A capability one

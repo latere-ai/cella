@@ -352,9 +352,9 @@ func (w *worker) release(parent context.Context, stop, remove bool) {
 
 // connect registers and holds one stream. Registration comes first every
 // time: the control plane mints a worker id per registration, so a worker
-// that reconnects is a new claimer and the operations its predecessor held
-// are redelivered rather than waiting on a connection that is gone. It
-// reports whether the control plane accepted the stream, which is the
+// that reconnects is a new one, and an operation that was in flight on the
+// connection before has failed with it and is not sent again. It reports
+// whether the control plane accepted the stream, which is the
 // registration taken and the stream opened.
 func (w *worker) connect(ctx context.Context) (bool, error) {
 	key, err := w.options.Key(ctx)

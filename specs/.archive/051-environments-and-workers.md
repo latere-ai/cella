@@ -185,7 +185,7 @@ sequenceDiagram
     Note over CP,W: the stream drops
     CP->>CP: no heartbeat for CELLA_ENVIRONMENT_OFFLINE
     CP->>CP: phase Offline, reason HeartbeatLost
-    CP->>CP: the claims lapse; the rows redeliver
+    CP->>CP: every operation in flight on it fails
     W->>CP: reconnect with backoff, register again
     CP->>CP: phase Ready
 ```
@@ -207,21 +207,16 @@ one stream each way with `resize` as a control message; `Logs` and
 `ExportTar` carry bytes up; `ImportTar` carries them down; `Create`
 carries the workload token, which the worker never mints.
 
-### The queue and redelivery
+### An operation and its connection
 
-The `operations` table is the record, not the transport. The control
-plane writes a row per operation, sends the frame on the connection a
-worker opened, and acknowledges the row with the answer. `Claim` is the
-redelivery of [[010-state]]: it takes rows nobody holds and rows whose
-holder stopped heartbeating, in one statement with the rows locked, so a
-row is claimed once however many replicas claim at the same instant.
-
-An operation with a live sub-stream is not redeliverable: a caller's
-exec that was halfway through a worker that vanished has lost output
-nobody can reconstruct, and re-running the command would run it twice.
-Such an operation fails on the connection that carried it and the caller
-retries. Only an operation with no open sub-stream, which is every
-lifecycle call, is a candidate for redelivery.
+The control plane sends an operation on the connection a worker opened
+and holds it in memory until the answer arrives. An operation in flight
+when that connection ends fails, and the caller reads the error. This
+slice built a redelivery beside it, a row per operation in the
+`operations` table that a live worker could claim once the first one's
+heartbeat lapsed. The control plane never switched it on, and it is
+removed: a lifecycle call whose worker vanished may already have been
+carried out, so sending it again could run it twice.
 
 ### The remote driver
 
@@ -298,7 +293,7 @@ yet. The mesh and spawn objects of [[022-mesh-and-spawn]].
 | A revoked key is refused on the data plane routes, and a key of another environment is refused with the shape `ErrEgressEnvironment` has | `TestRevokedKeyIsRefusedOnTheWorkerRoutes`, `TestEnvironmentKeyReachesItsOwnEnvironmentOnly`, `TestWorkerRefusesARevokedKey` | built |
 | The gateway of [[039-egress-gateway]] authenticates with a key minted through the route rather than one signed by hand | the `plane.environmentKey` of `cmd/cellad`'s egress suite | built |
 | A worker with a valid key registers and receives a `wrk_` id; a mismatched driver or isolation class is refused with `environment_mismatch`; a failed `Preflight` never registers | `TestWorkerRegistrationRoute`, `TestRegistrationMismatch`, `TestWorkerRefusals` | built |
-| `Operations.Claim` redelivers an operation whose claimer's heartbeat lapsed, exactly once to a live worker | `storetest`'s `Operations`, `Redelivery` and `Workers` cases over both adapters | built |
+| An operation in flight when its connection ends fails for its caller and is sent to no other worker | `TestAnOperationInFlightFailsWithItsConnection` | built |
 | `runtime/remote` passes the conformance suite of [[004-runtime-contract]] against an in-process worker running the native driver | `TestWorkerConformance` | built |
 | The stream's framing holds, every driver sentinel crosses the seam, and a caller's cancel reaches the worker | `TestStreamFraming`, `TestControlMessages`, `TestErrorCrossesTheSeam`, `TestCancelCrossesTheSeam`, `TestExecStreamsAcrossTheSeam` | built |
 | An operation that answers and then streams sends its answer first, and a body cut short never says it is whole | `TestReadAnswersBeforeItStreams`, `TestABodyThatFailedLeavesTheFileWhole` | built |
@@ -355,10 +350,10 @@ signer.
 
 Environments as desired state, `Controller.driverFor`, the phase loop and
 the `environment.registered` and `.offline` records were built by
-[[054-environments-desired-state]]. Two items stay open, and both are
-rows of [[021-data-plane-workers]]:
+[[054-environments-desired-state]]. Two items were left open, both
+rows of [[021-data-plane-workers]], and both are closed since:
 
 | Open | Why |
 |---|---|
 | The `credit` control message of 021's flow control | Closed by [[061-worker-stream-credit]], which credits each sub-stream and agrees the window in the hello. Until then the only back pressure was the sub-stream's own pipe, which blocked the connection's read pump: an operation that answers and then streams had to send its answer first, which `TestReadAnswersBeforeItStreams` holds and which a connection whose peer predates the window still needs |
-| The `workers` and `operations` rows read back by the hub for redelivery | `Claim`, `Register`, `Heartbeat`, `Forget` and `Workers` are built and proved at the store; the hub writes the row and the answer and keeps the live registrations in memory, which is one replica's view. A fleet reads them from the table |
+| The `workers` and `operations` rows read back by the hub for redelivery | Closed by removing the redelivery and the store code behind it. The hub keeps the live registrations in memory, and one replica, the writer, holds every worker's stream ([[076-rolling-replicas]]) |
