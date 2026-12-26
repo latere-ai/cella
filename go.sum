@@ -310,8 +310,8 @@ k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad h1:oXImqH8mQNk7PmvzKhmN3d
 k8s.io/kube-openapi v0.0.0-20260721132016-d427ff9ee9ad/go.mod h1:0/mqHCVhlumdJ3BhCfnjSZQE037nAhNodh1/hK0T8/I=
 k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab h1:pjQrNLaF//ytZtWwCAHtW+pqwSKjtWDqzA8+TCX37RI=
 k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab/go.mod h1:DdQ0BJxlQtuMlKDqdg7X5IMMQCXIk2b3d1/4M9OhUYo=
-latere.ai/x/ci-gate v0.72.1 h1:g8YqcJwcIbd42kg87SpHjwz7UHhBa9NbvRfMw8oGaHI=
-latere.ai/x/ci-gate v0.72.1/go.mod h1:WPzKUtjLULX9rZRm9uMGw/vAPR+Oobg6Z18OJidZt1A=
+latere.ai/x/ci-gate v0.73.0 h1:KywD8d0+9tY6bTC/cZB6XMtcS/qiHvBVtHkFCIJVY/M=
+latere.ai/x/ci-gate v0.73.0/go.mod h1:WPzKUtjLULX9rZRm9uMGw/vAPR+Oobg6Z18OJidZt1A=
 latere.ai/x/pkg v0.118.0 h1:v19zTkpFKND9ZDDIp+kqQaY+bPgoEO4sPd4cPPD7tRU=
 latere.ai/x/pkg v0.118.0/go.mod h1:uXapPTZq7dRnUAQLSmxUQDQKB4rqt4HU+ITQ+B64R4c=
 mvdan.cc/sh/v3 v3.14.1 h1:bXkhQWNHCs0KZEChF8hYS6FC+T2N9mUZLbQv9blditI=
